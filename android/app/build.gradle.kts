@@ -1,7 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Signing values come from android/keystore.properties (git-ignored) or the environment.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun signingValue(envName: String, key: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(key)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.rigatools.remote"
@@ -15,8 +29,23 @@ android {
         applicationId = "com.rigatools.remote"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            val storePath = signingValue("RIGATOOLS_KEYSTORE", "storeFile")
+            val storeSecret = signingValue("RIGATOOLS_KEYSTORE_PASSWORD", "storePassword")
+            val aliasValue = signingValue("RIGATOOLS_KEY_ALIAS", "keyAlias")
+            val keySecret = signingValue("RIGATOOLS_KEY_PASSWORD", "keyPassword")
+            if (storePath != null && storeSecret != null && aliasValue != null && keySecret != null) {
+                storeFile = file(storePath)
+                storePassword = storeSecret
+                keyAlias = aliasValue
+                keyPassword = keySecret
+            }
+        }
     }
 
     compileOptions {
@@ -27,6 +56,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    buildTypes {
+        release {
+            val releaseSigning = signingConfigs.getByName("release")
+            if (releaseSigning.storeFile != null) {
+                signingConfig = releaseSigning
+            }
+        }
     }
 }
 
