@@ -1,0 +1,335 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Rigatools.Core.Server;
+
+namespace Rigatools.Desktop;
+
+public sealed record DashboardServer(
+    bool Running,
+    string Version,
+    string Status,
+    int Port,
+    string? BindKind,
+    string? Address);
+
+public sealed record DashboardUrls(
+    string? FileServer,
+    string DashboardLocal,
+    string? DashboardTailscale,
+    string? TailscaleAddress);
+
+public sealed record DashboardPeer(
+    string Name,
+    string Kind,
+    string RemoteAddress,
+    DateTimeOffset ConnectedAt);
+
+public sealed record DashboardFile(
+    string Name,
+    long Size,
+    DateTimeOffset CreatedAt,
+    string Direction);
+
+public sealed record DashboardActivity(
+    DateTimeOffset At,
+    string Kind,
+    string Summary);
+
+public sealed record DashboardState(
+    bool Authenticated,
+    DashboardServer Server,
+    DashboardUrls Urls,
+    string? TokenMasked,
+    int PeerCount,
+    int FileCount,
+    long FileBytes,
+    IReadOnlyList<DashboardPeer> Peers,
+    IReadOnlyList<DashboardFile> Files,
+    IReadOnlyList<DashboardActivity> Activity);
+
+/// <summary>
+/// The read-mostly local dashboard. It binds loopback and the Tailscale address only.
+/// The token becomes a short-lived HttpOnly session, or can be sent as X-Rigatools-Token.
+/// </summary>
+public sealed class DashboardHost : IAsyncDisposable
+{
+    public const int Port = 6868;
+    public const int ActivityCapacity = 200;
+    private const string CookieName = "rigatools_dashboard";
+    private const string TokenHeader = "X-Rigatools-Token";
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(8);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly Func<RigatoolsServer?> _server;
+    private readonly Func<string> _token;
+    private readonly ILogger _log;
+    private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _sessions = new();
+    private WebApplication? _app;
+    private (IPAddress Address, string Name)? _tailscale;
+
+    public DashboardHost(Func<RigatoolsServer?> server, Func<string> token, ILoggerFactory loggerFactory)
+    {
+        _server = server;
+        _token = token;
+        _log = loggerFactory.CreateLogger("Rigatools.Dashboard");
+    }
+
+    public string LocalUrl => $"http://localhost:{Port}";
+    public string? TailscaleUrl => _tailscale is { } tail
+        ? $"http://{FormatHost(tail.Address)}:{Port}"
+        : null;
+
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        if (_app is not null)
+        {
+            return;
+        }
+
+        _tailscale = BindAddressPolicy.FindTailscale();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, Port);
+            if (_tailscale is { } tail)
+            {
+                options.Listen(tail.Address, Port);
+            }
+        });
+
+        var app = builder.Build();
+
+        app.Use(async (context, next) =>
+        {
+            var queryToken = context.Request.Query["token"].ToString();
+            if (TokenStore.Matches(_token(), queryToken))
+            {
+                var id = CreateSession();
+                context.Response.Cookies.Append(CookieName, id, CookieOptions());
+                if (context.Request.Path == "/" && context.Request.Query.ContainsKey("token"))
+                {
+                    context.Response.Redirect("/");
+                    return;
+                }
+            }
+
+            await next();
+        });
+
+        app.MapGet("/", (HttpContext context) => SendAsset(context, "index.html", "text/html; charset=utf-8", false));
+        app.MapGet("/assets/{name}", (string name, HttpContext context) =>
+        {
+            var asset = name switch
+            {
+                "mdui.css" => ("mdui.css", "text/css; charset=utf-8"),
+                "mdui.global.js" => ("mdui.global.js", "text/javascript; charset=utf-8"),
+                "dashboard.css" => ("dashboard.css", "text/css; charset=utf-8"),
+                "dashboard.js" => ("dashboard.js", "text/javascript; charset=utf-8"),
+                "favicon.png" => ("favicon.png", "image/png"),
+                _ => (null, null),
+            };
+
+            return asset.Item1 is null || asset.Item2 is null
+                ? Results.NotFound()
+                : SendAsset(context, asset.Item1, asset.Item2, true);
+        });
+
+        app.MapGet("/api/state", (HttpContext context) =>
+            Results.Json(BuildState(IsAuthorized(context)), JsonOptions));
+
+        app.MapGet("/api/token", (HttpContext context) =>
+            IsAuthorized(context)
+                ? Results.Json(new { token = _token() }, JsonOptions)
+                : Results.Json(new { error = "auth_failed" }, JsonOptions, statusCode: StatusCodes.Status401Unauthorized));
+
+        app.MapPost("/api/login", async (HttpContext context) =>
+        {
+            string? token = null;
+            try
+            {
+                using var document = await JsonDocument.ParseAsync(context.Request.Body);
+                if (document.RootElement.TryGetProperty("token", out var value) && value.ValueKind == JsonValueKind.String)
+                {
+                    token = value.GetString();
+                }
+            }
+            catch (JsonException)
+            {
+                // Bad input is the same as a bad token.
+            }
+
+            if (!TokenStore.Matches(_token(), token))
+            {
+                return Results.Json(new { error = "auth_failed" }, JsonOptions, statusCode: StatusCodes.Status401Unauthorized);
+            }
+
+            context.Response.Cookies.Append(CookieName, CreateSession(), CookieOptions());
+            return Results.NoContent();
+        });
+
+        app.MapFallback(() => Results.Json(new { error = "not_found" }, JsonOptions,
+            statusCode: StatusCodes.Status404NotFound));
+
+        try
+        {
+            await app.StartAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Net.Sockets.SocketException)
+        {
+            await app.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException($"Cannot listen on port {Port}. {ex.Message}", ex);
+        }
+
+        _app = app;
+        _log.LogInformation("Dashboard on {Local} and {Tailscale}", LocalUrl, TailscaleUrl ?? "(loopback only)");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_app is null)
+        {
+            return;
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await _app.StopAsync(timeout.Token).ConfigureAwait(false);
+        await _app.DisposeAsync().ConfigureAwait(false);
+        _app = null;
+    }
+
+    private DashboardState BuildState(bool authenticated)
+    {
+        var server = _server();
+        var running = server?.IsRunning == true;
+        BindDecision? bind = running ? server!.Bind : null;
+        var tail = _tailscale?.Address;
+        var serverUrl = running
+            ? $"http://{FormatHost(bind!.Address)}:{server!.BoundPort}"
+            : null;
+
+        var peers = authenticated && running
+            ? server!.Peers.Select(peer => new DashboardPeer(
+                peer.Name,
+                peer.Kind,
+                peer.RemoteAddress,
+                peer.ConnectedAt)).ToArray()
+            : [];
+
+        var files = authenticated && running
+            ? server!.Files.List().Select(file => new DashboardFile(
+                file.Name,
+                file.Size,
+                file.CreatedAt,
+                file.Direction)).ToArray()
+            : [];
+
+        var activity = authenticated && running
+            ? server!.RecentActivity.Select(item => new DashboardActivity(
+                item.At,
+                item.Kind,
+                item.Summary)).ToArray()
+            : [];
+
+        var token = _token();
+        var masked = authenticated
+            ? $"{token[..4]}…{token[^4..]}"
+            : null;
+
+        return new DashboardState(
+            authenticated,
+            new DashboardServer(
+                running,
+                running ? server!.Version : "0.1.0",
+                running ? "running" : "stopped",
+                running ? server!.BoundPort : 6767,
+                running ? bind!.Kind.ToString() : null,
+                running ? bind!.Address.ToString() : null),
+            new DashboardUrls(
+                serverUrl,
+                LocalUrl,
+                TailscaleUrl,
+                tail is null ? null : tail.ToString()),
+            masked,
+            peers.Length,
+            files.Length,
+            files.Sum(file => file.Size),
+            peers,
+            files,
+            activity);
+    }
+
+    private bool IsAuthorized(HttpContext context)
+    {
+        if (TokenStore.Matches(_token(), context.Request.Headers[TokenHeader].ToString()))
+        {
+            return true;
+        }
+
+        if (!context.Request.Cookies.TryGetValue(CookieName, out var id) ||
+            !_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        if (session.Expires < DateTimeOffset.UtcNow || !TokenStore.Matches(session.Token, _token()))
+        {
+            _sessions.TryRemove(id, out _);
+            return false;
+        }
+
+        return true;
+    }
+
+    private string CreateSession()
+    {
+        CleanupSessions();
+        var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        _sessions[id] = (_token(), DateTimeOffset.UtcNow + SessionLifetime);
+        return id;
+    }
+
+    private void CleanupSessions()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var item in _sessions.Where(pair => pair.Value.Expires < now).ToArray())
+        {
+            _sessions.TryRemove(item.Key, out _);
+        }
+    }
+
+    private static CookieOptions CookieOptions() => new()
+    {
+        HttpOnly = true,
+        IsEssential = true,
+        SameSite = SameSiteMode.Lax,
+        Path = "/",
+        MaxAge = SessionLifetime,
+    };
+
+    private static IResult SendAsset(HttpContext context, string name, string contentType, bool cache)
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var stream = assembly.GetManifestResourceStream($"Rigatools.Desktop.Dashboard.{name}");
+        if (stream is null)
+        {
+            return Results.NotFound();
+        }
+
+        context.Response.Headers.CacheControl = cache ? "public, max-age=3600" : "no-store";
+        return Results.Stream(stream, contentType);
+    }
+
+    private static string FormatHost(IPAddress address) =>
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? $"[{address}]"
+            : address.ToString();
+}

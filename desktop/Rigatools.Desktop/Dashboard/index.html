@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <title>Rigatools · Dashboard</title>
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
+    <link rel="stylesheet" href="/assets/mdui.css" />
+    <link rel="stylesheet" href="/assets/dashboard.css" />
+    <script src="/assets/mdui.global.js"></script>
+  </head>
+  <body>
+    <mdui-top-app-bar class="topbar" scroll-behavior="elevate">
+      <img class="brand" src="/assets/favicon.png" alt="" width="36" height="36" />
+      <mdui-top-app-bar-title>Rigatools</mdui-top-app-bar-title>
+      <span class="top-chip" id="top-status">checking</span>
+      <mdui-button variant="text" id="refresh">Refresh</mdui-button>
+    </mdui-top-app-bar>
+
+    <main class="wrap">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Local dashboard · port 6868</p>
+          <h1>Your PC, on your <em>own network</em>.</h1>
+          <p class="lead">
+            Live state from the Rigatools desktop app. The phone server stays on port 6767;
+            this page is read-only and only listens on loopback and Tailscale.
+          </p>
+          <div class="pills">
+            <span class="pill"><span class="dot" id="hero-dot"></span><span id="hero-state">Checking server</span></span>
+            <span class="pill">Tailnet only</span>
+            <span class="pill">Last <span id="activity-cap">200</span> events in memory</span>
+          </div>
+        </div>
+
+        <mdui-card class="login-card" id="login-card" hidden>
+          <p class="eyebrow">Locked</p>
+          <h2>Enter the token</h2>
+          <p class="muted">
+            The shell is public on your tailnet. Peers, files and activity need the token from
+            the desktop app.
+          </p>
+          <form id="login-form" autocomplete="off">
+            <mdui-text-field id="login-token" label="Rigatools token" type="password" clearable></mdui-text-field>
+            <mdui-button id="login-submit" variant="filled" type="button">Unlock dashboard</mdui-button>
+          </form>
+          <p class="error" id="login-error" role="alert"></p>
+        </mdui-card>
+      </header>
+
+      <section class="grid">
+        <mdui-card class="card">
+          <div class="card-head">
+            <h2>Server</h2>
+            <span class="status stopped" id="status-pill">Stopped</span>
+          </div>
+          <div class="kv"><span>Version</span><b id="server-version">0.1.0</b></div>
+          <div class="kv"><span>Phone / file URL</span><code id="file-url">Not running</code></div>
+          <div class="actions">
+            <mdui-button variant="tonal" id="copy-file">Copy address</mdui-button>
+          </div>
+          <div class="kv"><span>Dashboard, this PC</span><code id="dashboard-local">http://localhost:6868</code></div>
+          <div class="kv"><span>Dashboard, Tailscale</span><code id="dashboard-tailscale">Tailscale not found</code></div>
+          <div class="kv"><span>Ports</span><b>6767 phone · 6868 dashboard</b></div>
+        </mdui-card>
+
+        <mdui-card class="card" id="token-card">
+          <div class="card-head"><h2>Token</h2><span class="mini" id="token-state">hidden</span></div>
+          <div id="token-unlocked" hidden>
+            <code class="token-value" id="token-value">••••••••••••••••••••••••••</code>
+            <div class="actions">
+              <mdui-button variant="tonal" id="reveal-token">Reveal</mdui-button>
+              <mdui-button variant="text" id="copy-token">Copy token</mdui-button>
+            </div>
+            <p class="muted small">Anyone with this token can pair a device and read files. Treat it like a password.</p>
+          </div>
+          <div class="locked" id="token-locked">
+            <p>The token is hidden.</p>
+            <p class="muted small">Unlock the dashboard to reveal or copy it.</p>
+          </div>
+        </mdui-card>
+
+        <mdui-card class="card">
+          <div class="card-head"><h2>Connected peers</h2><span class="mini" id="peer-count">—</span></div>
+          <div class="locked" id="peers-locked"><p>No peer details without the token.</p></div>
+          <div class="empty" id="peers-empty" hidden>No clients connected.</div>
+          <div class="list" id="peers-list"></div>
+        </mdui-card>
+
+        <mdui-card class="card">
+          <div class="card-head"><h2>Transferred files</h2><span class="mini" id="file-count">—</span></div>
+          <div class="locked" id="files-locked"><p>No file details without the token.</p></div>
+          <div class="empty" id="files-empty" hidden>No files yet.</div>
+          <div class="list" id="files-list"></div>
+        </mdui-card>
+
+        <mdui-card class="card wide">
+          <div class="card-head">
+            <h2>Activity</h2>
+            <span class="mini" id="activity-count">—</span>
+          </div>
+          <div class="locked" id="activity-locked"><p>No activity without the token.</p></div>
+          <div class="empty" id="activity-empty" hidden>No activity yet.</div>
+          <div class="list" id="activity-list"></div>
+          <p class="muted small note">
+            Sessions, prompts, file requests and errors are kept in memory only. A restart clears them.
+          </p>
+        </mdui-card>
+      </section>
+
+      <footer>
+        <span>Rigatools · desktop dashboard</span>
+        <span id="footer-now"></span>
+      </footer>
+    </main>
+
+    <script src="/assets/dashboard.js"></script>
+  </body>
+</html>

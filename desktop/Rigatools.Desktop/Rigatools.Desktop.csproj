@@ -2,8 +2,14 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\rigatools.ico</ApplicationIcon>
@@ -14,6 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
@@ -26,6 +33,12 @@
   <ItemGroup>
     <Resource Include="Assets\rigatools.ico" />
     <Resource Include="Assets\rigatools-badge.png" />
+    <EmbeddedResource Include="Dashboard\index.html" LogicalName="Rigatools.Desktop.Dashboard.index.html" />
+    <EmbeddedResource Include="Dashboard\dashboard.css" LogicalName="Rigatools.Desktop.Dashboard.dashboard.css" />
+    <EmbeddedResource Include="Dashboard\dashboard.js" LogicalName="Rigatools.Desktop.Dashboard.dashboard.js" />
+    <EmbeddedResource Include="Dashboard\mdui.css" LogicalName="Rigatools.Desktop.Dashboard.mdui.css" />
+    <EmbeddedResource Include="Dashboard\mdui.global.js" LogicalName="Rigatools.Desktop.Dashboard.mdui.global.js" />
+    <EmbeddedResource Include="Dashboard\favicon.png" LogicalName="Rigatools.Desktop.Dashboard.favicon.png" />
   </ItemGroup>
 
 </Project>

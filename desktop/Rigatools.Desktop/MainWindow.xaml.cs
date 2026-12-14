@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
@@ -8,27 +9,35 @@ using Microsoft.Extensions.Logging;
 using QRCoder;
 using Rigatools.Core.Server;
 using Wpf.Ui.Controls;
+using Brush = System.Windows.Media.Brush;
+using MediaColor = System.Windows.Media.Color;
 
 namespace Rigatools.Desktop;
 
 public partial class MainWindow : FluentWindow
 {
-    private static readonly Brush RunningBrush = new SolidColorBrush(Color.FromRgb(0x6C, 0xC0, 0x4A));
-    private static readonly Brush StoppedBrush = new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0x9A));
+    private static readonly Brush RunningBrush = new SolidColorBrush(MediaColor.FromRgb(0x6C, 0xC0, 0x4A));
+    private static readonly Brush StoppedBrush = new SolidColorBrush(MediaColor.FromRgb(0x9A, 0x9A, 0x9A));
 
     private readonly TokenStore _tokenStore = new();
     private readonly ILoggerFactory _loggerFactory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Information));
+    private readonly NotificationService _notifications;
 
     private string _token;
     private RigatoolsServer? _server;
+    private DashboardHost? _dashboard;
+    private TrayIcon? _tray;
     private string _receiveFolder;
     private bool _busy;
     private bool _closing;
+    private bool _quitting;
+    private bool _firstPeerNotified;
 
     public MainWindow()
     {
         InitializeComponent();
 
+        _notifications = new NotificationService(_loggerFactory);
         _token = _tokenStore.LoadOrCreate();
         RefreshPairing();
 
@@ -38,6 +47,49 @@ public partial class MainWindow : FluentWindow
             "Rigatools");
         FolderText.Text = _receiveFolder;
         ShowStopped("Start the server, then pair a phone.");
+
+        _tray = new TrayIcon();
+        _tray.ShowRequested += (_, _) => Dispatcher.BeginInvoke(ShowFromTray);
+        _tray.CopyAddressRequested += (_, _) => Dispatcher.BeginInvoke(CopyAddressFromTray);
+        _tray.CopyTokenRequested += (_, _) => Dispatcher.BeginInvoke(CopyTokenFromTray);
+        _tray.RestartServerRequested += (_, _) => Dispatcher.BeginInvoke(RestartServerFromTray);
+        _tray.QuitRequested += (_, _) => Dispatcher.BeginInvoke(QuitFromTray);
+        UpdateTrayTooltip();
+
+        Loaded += MainWindow_Loaded;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= MainWindow_Loaded;
+        if (_dashboard is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            _dashboard = new DashboardHost(() => _server, () => _token, _loggerFactory);
+            await _dashboard.StartAsync();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            StatusText.Text = $"Dashboard: {ex.Message}";
+            _notifications.Show("Dashboard error", ex.Message);
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_quitting && _server is not null)
+        {
+            e.Cancel = true;
+            Hide();
+            UpdateTrayTooltip("Rigatools · Running in the tray");
+            return;
+        }
+
+        base.OnClosing(e);
     }
 
     protected override async void OnClosed(EventArgs e)
@@ -47,15 +99,26 @@ public partial class MainWindow : FluentWindow
 
         if (_server is { } server)
         {
-            server.PeersChanged -= Server_PeersChanged;
+            DetachServerEvents(server);
             await server.DisposeAsync();
             _server = null;
         }
 
+        if (_dashboard is { } dashboard)
+        {
+            await dashboard.DisposeAsync();
+            _dashboard = null;
+        }
+
+        _tray?.Dispose();
+        _tray = null;
         _loggerFactory.Dispose();
+        System.Windows.Application.Current.Shutdown();
     }
 
-    private async void StartServer_Click(object sender, RoutedEventArgs e)
+    private async void StartServer_Click(object sender, RoutedEventArgs e) => await StartServerAsync();
+
+    private async Task StartServerAsync()
     {
         if (_server is not null || _busy)
         {
@@ -72,10 +135,11 @@ public partial class MainWindow : FluentWindow
                 Token = _token,
                 ReceiveFolder = _receiveFolder,
             }, _loggerFactory);
-            server.PeersChanged += Server_PeersChanged;
+            AttachServerEvents(server);
 
             await server.StartAsync();
             _server = server;
+            _firstPeerNotified = false;
 
             var bind = server.Bind;
             var host = bind.Address.AddressFamily == AddressFamily.InterNetworkV6
@@ -102,19 +166,23 @@ public partial class MainWindow : FluentWindow
         {
             if (server is not null)
             {
-                server.PeersChanged -= Server_PeersChanged;
+                DetachServerEvents(server);
                 await server.DisposeAsync();
             }
 
             ShowStopped($"Cannot start: {ex.Message}");
+            _notifications.Show("Server error", $"Cannot start: {ex.Message}");
         }
         finally
         {
+            UpdateTrayTooltip();
             SetBusy(false);
         }
     }
 
-    private async void StopServer_Click(object sender, RoutedEventArgs e)
+    private async void StopServer_Click(object sender, RoutedEventArgs e) => await StopServerAsync();
+
+    private async Task StopServerAsync()
     {
         if (_server is null || _busy)
         {
@@ -124,7 +192,7 @@ public partial class MainWindow : FluentWindow
         SetBusy(true);
         var server = _server;
         _server = null;
-        server.PeersChanged -= Server_PeersChanged;
+        DetachServerEvents(server);
 
         try
         {
@@ -135,7 +203,9 @@ public partial class MainWindow : FluentWindow
             // It is stopped far enough.
         }
 
+        _firstPeerNotified = false;
         ShowStopped("Server stopped.");
+        UpdateTrayTooltip();
         SetBusy(false);
     }
 
@@ -155,13 +225,14 @@ public partial class MainWindow : FluentWindow
             {
                 wasRunning = true;
                 _server = null;
-                running.PeersChanged -= Server_PeersChanged;
+                DetachServerEvents(running);
                 await running.DisposeAsync();
                 ShowStopped("Token rotated.");
             }
 
             _token = _tokenStore.Rotate();
             RefreshPairing();
+            _firstPeerNotified = false;
             StatusText.Text = wasRunning
                 ? "New token. Clients were disconnected; start the server again."
                 : "New token. Pair your phone with it.";
@@ -172,6 +243,7 @@ public partial class MainWindow : FluentWindow
         }
         finally
         {
+            UpdateTrayTooltip();
             SetBusy(false);
         }
     }
@@ -180,7 +252,7 @@ public partial class MainWindow : FluentWindow
     {
         try
         {
-            Clipboard.SetText(_token);
+            System.Windows.Clipboard.SetText(_token);
             StatusText.Text = "Token copied. Paste it in the phone app.";
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
@@ -243,6 +315,22 @@ public partial class MainWindow : FluentWindow
         }
     }
 
+    private void AttachServerEvents(RigatoolsServer server)
+    {
+        server.PeersChanged += Server_PeersChanged;
+        server.FileReceived += Server_FileReceived;
+        server.FileDownloaded += Server_FileDownloaded;
+        server.ServerError += Server_Error;
+    }
+
+    private void DetachServerEvents(RigatoolsServer server)
+    {
+        server.PeersChanged -= Server_PeersChanged;
+        server.FileReceived -= Server_FileReceived;
+        server.FileDownloaded -= Server_FileDownloaded;
+        server.ServerError -= Server_Error;
+    }
+
     private void Server_PeersChanged(object? sender, EventArgs e)
     {
         if (_closing)
@@ -250,8 +338,34 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        var peers = _server?.Peers ?? Array.Empty<ConnectedPeer>();
+        if (peers.Count > 0 && !_firstPeerNotified)
+        {
+            _firstPeerNotified = true;
+            var peer = peers[0];
+            Dispatcher.BeginInvoke(() =>
+                _notifications.Show("Device connected", $"{peer.Name} connected to Rigatools."));
+        }
+
         Dispatcher.BeginInvoke(RefreshPeers);
     }
+
+    private void Server_FileReceived(object? sender, FileActivityEventArgs e)
+    {
+        var name = e.Entry.Name;
+        var size = FormatSize(e.Entry.Size);
+        Dispatcher.BeginInvoke(() => _notifications.Show("File uploaded", $"{name} · {size}"));
+    }
+
+    private void Server_FileDownloaded(object? sender, FileActivityEventArgs e)
+    {
+        var name = e.Entry.Name;
+        var size = FormatSize(e.Entry.Size);
+        Dispatcher.BeginInvoke(() => _notifications.Show("File downloaded", $"{name} · {size}"));
+    }
+
+    private void Server_Error(object? sender, ServerErrorEventArgs e) =>
+        Dispatcher.BeginInvoke(() => _notifications.Show("Server error", e.Message));
 
     private void RefreshPeers()
     {
@@ -290,6 +404,114 @@ public partial class MainWindow : FluentWindow
             StartButton.IsEnabled = false;
             StopButton.IsEnabled = false;
         }
+    }
+
+    private void ShowFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+        UpdateTrayTooltip();
+    }
+
+    private void CopyAddressFromTray()
+    {
+        var url = GetServerUrl() ?? _dashboard?.LocalUrl;
+        if (url is null)
+        {
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(url);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            // The clipboard can be busy; the window button also copies.
+        }
+    }
+
+    private void CopyTokenFromTray()
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(_token);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            // The clipboard can be busy; the window button also copies.
+        }
+    }
+
+    private async void RestartServerFromTray()
+    {
+        if (_busy || _quitting)
+        {
+            return;
+        }
+
+        if (_server is not null)
+        {
+            await StopServerAsync();
+        }
+
+        await StartServerAsync();
+    }
+
+    private void QuitFromTray()
+    {
+        _quitting = true;
+        Close();
+    }
+
+    private string? GetServerUrl()
+    {
+        if (_server is not { } server)
+        {
+            return null;
+        }
+
+        var bind = server.Bind;
+        var host = bind.Address.AddressFamily == AddressFamily.InterNetworkV6
+            ? $"[{bind.Address}]"
+            : bind.Address.ToString();
+        return $"http://{host}:{server.BoundPort}";
+    }
+
+    private void UpdateTrayTooltip(string? text = null)
+    {
+        if (_tray is null)
+        {
+            return;
+        }
+
+        if (text is not null)
+        {
+            _tray.SetTooltip(text);
+            return;
+        }
+
+        var url = GetServerUrl();
+        _tray.SetTooltip(url is null ? "Rigatools · Server stopped" : $"Rigatools · Running at {url}");
+    }
+
+    private static string FormatSize(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0 ? $"{bytes} B" : $"{value:0.#} {units[unit]}";
     }
 
     private static ImageSource? CreateQrImage(string text)
