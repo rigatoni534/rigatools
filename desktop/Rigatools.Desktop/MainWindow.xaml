@@ -1,0 +1,33 @@
+<ui:FluentWindow x:Class="Rigatools.Desktop.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Rigatools"
+                 Width="880" Height="560"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Rigatools" />
+
+        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock Text="Rigatools"
+                       FontSize="40"
+                       FontWeight="SemiBold"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="Desktop foundation. Server and features come next."
+                       Margin="0,8,0,0"
+                       Opacity="0.7"
+                       HorizontalAlignment="Center" />
+            <TextBlock Text="Communication server: not running (port 6767)"
+                       Margin="0,24,0,0"
+                       Opacity="0.5"
+                       HorizontalAlignment="Center" />
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>
