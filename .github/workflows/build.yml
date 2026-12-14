@@ -1,0 +1,45 @@
+name: build
+
+on:
+  push:
+    branches: [main, windows, android]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop:
+    name: Windows exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish
+        run: dotnet publish desktop/Rigatools.Desktop/Rigatools.Desktop.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rigatools-desktop-win-x64
+          path: out
+          if-no-files-found: error
+
+  android:
+    name: Android apk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Grant wrapper
+        run: chmod +x android/gradlew
+      - name: Assemble debug
+        working-directory: android
+        run: ./gradlew :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rigatools-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
