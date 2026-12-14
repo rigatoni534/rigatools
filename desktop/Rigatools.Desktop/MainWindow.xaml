@@ -16,12 +16,16 @@
 
         <ui:TitleBar Grid.Row="0" Title="Rigatools" ShowMinimize="True"
                      ShowMaximize="True" ShowClose="True">
+            <ui:TitleBar.Icon>
+                <ui:ImageIcon Source="Assets/rigatools.ico" />
+            </ui:TitleBar.Icon>
             <ui:TitleBar.Header>
                 <StackPanel Orientation="Horizontal">
                     <Image Source="Assets/rigatools-badge.png" Width="28" Height="28"
                            VerticalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="Rigatools" FontSize="16" FontWeight="SemiBold"
+                    <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType={x:Type ui:TitleBar}}}"
+                               FontSize="16" FontWeight="SemiBold"
                                Margin="10,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
             </ui:TitleBar.Header>
