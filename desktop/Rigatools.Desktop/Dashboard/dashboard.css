@@ -244,3 +244,15 @@ footer { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-b
   .kv > span { min-width: 100%; }
   .top-chip { display: none; }
 }
+
+.split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+.split h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  opacity: 0.8;
+}

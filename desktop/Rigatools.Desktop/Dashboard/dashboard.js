@@ -99,6 +99,41 @@ const renderFiles = (files) => {
   );
 };
 
+const renderAiRuns = (runs) => {
+  const recent = runs.slice(-100).reverse();
+  renderList(
+    "ai-list",
+    "ai-empty",
+    recent.map((run) => `
+      <div class="item">
+        <span class="kind">${escapeHtml(run.kind)}</span>
+        <div class="item-main">
+          <strong>${escapeHtml(run.provider)} · ${escapeHtml(run.status)}</strong>
+          <span>${escapeHtml(run.summary)}</span>
+        </div>
+        <div class="item-side">${escapeHtml(formatDate(run.at))}</div>
+      </div>`).join("")
+  );
+  setText("ai-count", `${runs.length} AI runs`);
+};
+
+const renderProcessActions = (actions) => {
+  const recent = actions.slice(-100).reverse();
+  renderList(
+    "action-list",
+    "action-empty",
+    recent.map((action) => `
+      <div class="item">
+        <span class="kind">${escapeHtml(action.action)}</span>
+        <div class="item-main">
+          <strong>${escapeHtml(action.process)} · ${escapeHtml(action.status)}</strong>
+          <span>${escapeHtml(action.effect)}</span>
+        </div>
+        <div class="item-side">${escapeHtml(formatDate(action.at))}</div>
+      </div>`).join("")
+  );
+};
+
 const renderActivity = (activity) => {
   const recent = activity.slice(-100).reverse();
   renderList(
@@ -151,20 +186,28 @@ const render = () => {
   $("peers-locked").hidden = authenticated;
   $("files-locked").hidden = authenticated;
   $("activity-locked").hidden = authenticated;
+  $("ai-locked").hidden = authenticated;
+  $("ai-content").hidden = !authenticated;
   $("peers-list").hidden = !authenticated;
   $("files-list").hidden = !authenticated;
   $("activity-list").hidden = !authenticated;
   $("peers-empty").hidden = true;
   $("files-empty").hidden = true;
   $("activity-empty").hidden = true;
+  $("ai-empty").hidden = true;
+  $("action-empty").hidden = true;
 
   if (!authenticated) {
     setText("peer-count", "locked");
     setText("file-count", "locked");
     setText("activity-count", "locked");
+    setText("ai-count", "locked");
+    setText("mcp-state", "hidden");
     $("peers-list").innerHTML = "";
     $("files-list").innerHTML = "";
     $("activity-list").innerHTML = "";
+    $("ai-list").innerHTML = "";
+    $("action-list").innerHTML = "";
     return;
   }
 
@@ -172,6 +215,11 @@ const render = () => {
   setText("file-count", `${state.fileCount} · ${formatBytes(state.fileBytes)}`);
   renderPeers(state.peers || []);
   renderFiles(state.files || []);
+  renderAiRuns(state.aiRuns || []);
+  renderProcessActions(state.processActions || []);
+  setText("mcp-state", state.mcpEnabled
+    ? (state.mcpCommandEnabled ? "on, with run_command enabled" : "on, run_command off")
+    : "off");
   renderActivity(state.activity || []);
 };
 

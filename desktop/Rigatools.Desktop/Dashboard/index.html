@@ -97,6 +97,27 @@
 
         <mdui-card class="card wide">
           <div class="card-head">
+            <h2>AI and actions</h2>
+            <span class="mini" id="ai-count">—</span>
+          </div>
+          <div class="locked" id="ai-locked"><p>No AI runs or process actions without the token.</p></div>
+          <div class="split" id="ai-content">
+            <section>
+              <h3>AI runs</h3>
+              <div class="empty" id="ai-empty" hidden>No AI runs yet.</div>
+              <div class="list" id="ai-list"></div>
+            </section>
+            <section>
+              <h3>Process actions</h3>
+              <div class="empty" id="action-empty" hidden>No process actions yet.</div>
+              <div class="list" id="action-list"></div>
+            </section>
+          </div>
+          <p class="muted small note">MCP server: <span id="mcp-state">unknown</span>. The activity list below covers sessions, prompts, file requests, errors, AI runs and process actions.</p>
+        </mdui-card>
+
+        <mdui-card class="card wide">
+          <div class="card-head">
             <h2>Activity</h2>
             <span class="mini" id="activity-count">—</span>
           </div>

@@ -4,11 +4,13 @@ using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Rigatools.Core.Server;
+using Rigatools.Desktop.Ai;
 
 namespace Rigatools.Desktop;
 
@@ -43,6 +45,20 @@ public sealed record DashboardActivity(
     string Kind,
     string Summary);
 
+public sealed record DashboardAiRun(
+    DateTimeOffset At,
+    string Provider,
+    string Kind,
+    string Status,
+    string Summary);
+
+public sealed record DashboardProcessAction(
+    DateTimeOffset At,
+    string Process,
+    string Action,
+    string Effect,
+    string Status);
+
 public sealed record DashboardState(
     bool Authenticated,
     DashboardServer Server,
@@ -53,7 +69,11 @@ public sealed record DashboardState(
     long FileBytes,
     IReadOnlyList<DashboardPeer> Peers,
     IReadOnlyList<DashboardFile> Files,
-    IReadOnlyList<DashboardActivity> Activity);
+    IReadOnlyList<DashboardActivity> Activity,
+    IReadOnlyList<DashboardAiRun> AiRuns,
+    IReadOnlyList<DashboardProcessAction> ProcessActions,
+    bool McpEnabled,
+    bool McpCommandEnabled);
 
 /// <summary>
 /// The read-mostly local dashboard. It binds loopback and the Tailscale address only.
@@ -70,16 +90,40 @@ public sealed class DashboardHost : IAsyncDisposable
 
     private readonly Func<RigatoolsServer?> _server;
     private readonly Func<string> _token;
+    private readonly McpControlService? _mcp;
     private readonly ILogger _log;
     private readonly ConcurrentDictionary<string, (string Token, DateTimeOffset Expires)> _sessions = new();
+    private readonly ConcurrentQueue<DashboardAiRun> _aiRuns = new();
+    private readonly ConcurrentQueue<DashboardProcessAction> _processActions = new();
     private WebApplication? _app;
     private (IPAddress Address, string Name)? _tailscale;
 
-    public DashboardHost(Func<RigatoolsServer?> server, Func<string> token, ILoggerFactory loggerFactory)
+    public DashboardHost(
+        Func<RigatoolsServer?> server,
+        Func<string> token,
+        ILoggerFactory loggerFactory,
+        McpControlService? mcp = null)
     {
         _server = server;
         _token = token;
+        _mcp = mcp;
         _log = loggerFactory.CreateLogger("Rigatools.Dashboard");
+    }
+
+    public void RecordAiRun(string provider, string kind, string status, string summary)
+    {
+        _aiRuns.Enqueue(new DashboardAiRun(DateTimeOffset.UtcNow, provider, kind, status, summary));
+        while (_aiRuns.Count > 100 && _aiRuns.TryDequeue(out _))
+        {
+        }
+    }
+
+    public void RecordProcessAction(string process, string action, string effect, string status)
+    {
+        _processActions.Enqueue(new DashboardProcessAction(DateTimeOffset.UtcNow, process, action, effect, status));
+        while (_processActions.Count > 100 && _processActions.TryDequeue(out _))
+        {
+        }
     }
 
     public string LocalUrl => $"http://localhost:{Port}";
@@ -150,6 +194,8 @@ public sealed class DashboardHost : IAsyncDisposable
             IsAuthorized(context)
                 ? Results.Json(new { token = _token() }, JsonOptions)
                 : Results.Json(new { error = "auth_failed" }, JsonOptions, statusCode: StatusCodes.Status401Unauthorized));
+
+        app.MapPost("/mcp", HandleMcpAsync);
 
         app.MapPost("/api/login", async (HttpContext context) =>
         {
@@ -243,6 +289,11 @@ public sealed class DashboardHost : IAsyncDisposable
         var masked = authenticated
             ? $"{token[..4]}…{token[^4..]}"
             : null;
+        var aiRuns = authenticated ? _aiRuns.ToArray() : [];
+        var processActions = authenticated ? _processActions.ToArray() : [];
+        var mcp = _mcp;
+        var mcpEnabled = mcp is not null && mcp.Settings.ServerEnabled;
+        var mcpCommandEnabled = mcp?.Settings.CommandEnabled == true;
 
         return new DashboardState(
             authenticated,
@@ -264,7 +315,151 @@ public sealed class DashboardHost : IAsyncDisposable
             files.Sum(file => file.Size),
             peers,
             files,
-            activity);
+            activity,
+            aiRuns,
+            processActions,
+            mcpEnabled,
+            mcpCommandEnabled);
+    }
+
+    private async Task HandleMcpAsync(HttpContext context)
+    {
+        var supplied = context.Request.Headers[TokenHeader].ToString();
+        if (string.IsNullOrWhiteSpace(supplied))
+        {
+            var authorization = context.Request.Headers.Authorization.ToString();
+            supplied = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                ? authorization[7..].Trim()
+                : "";
+        }
+
+        if (!TokenStore.Matches(_token(), supplied))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { error = "auth_failed" });
+            return;
+        }
+
+        if (_mcp is null || !_mcp.Settings.ServerEnabled)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new { error = "mcp_disabled" });
+            return;
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+        }
+        catch (JsonException)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "invalid_json" });
+            return;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (!root.TryGetProperty("method", out var methodElement) || methodElement.ValueKind != JsonValueKind.String)
+            {
+                await WriteMcpErrorAsync(context, null, -32600, "Invalid Request");
+                return;
+            }
+
+            JsonNode? id = root.TryGetProperty("id", out var idElement) ? JsonNode.Parse(idElement.GetRawText()) : null;
+            var method = methodElement.GetString();
+
+            if (method == "initialize")
+            {
+                var response = McpResponse(id, new JsonObject
+                {
+                    ["protocolVersion"] = "2025-06-18",
+                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+                    ["serverInfo"] = new JsonObject
+                    {
+                        ["name"] = "Rigatools",
+                        ["version"] = _server()?.Version ?? "0.1.0",
+                    },
+                });
+                await WriteMcpAsync(context, response);
+                return;
+            }
+
+            if (method == "notifications/initialized")
+            {
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+            }
+
+            if (method == "tools/list")
+            {
+                await WriteMcpAsync(context, McpResponse(id, _mcp.ToolsList()));
+                return;
+            }
+
+            if (method == "tools/call")
+            {
+                if (!root.TryGetProperty("params", out var parameters) ||
+                    !parameters.TryGetProperty("name", out var nameElement) ||
+                    nameElement.ValueKind != JsonValueKind.String)
+                {
+                    await WriteMcpErrorAsync(context, id, -32602, "Invalid params");
+                    return;
+                }
+
+                var arguments = parameters.TryGetProperty("arguments", out var argumentsElement)
+                    ? argumentsElement.Clone()
+                    : default;
+                var result = await _mcp.InvokeAsync(nameElement.GetString()!, arguments, context.RequestAborted);
+                var content = new JsonArray
+                {
+                    new JsonObject { ["type"] = "text", ["text"] = result.Text },
+                };
+                if (result.ImageBase64 is not null)
+                {
+                    content.Add(new JsonObject
+                    {
+                        ["type"] = "image",
+                        ["mimeType"] = "image/png",
+                        ["data"] = result.ImageBase64,
+                    });
+                }
+
+                await WriteMcpAsync(context, McpResponse(id, new JsonObject
+                {
+                    ["content"] = content,
+                    ["isError"] = result.IsError,
+                }));
+                return;
+            }
+
+            await WriteMcpErrorAsync(context, id, -32601, "Method not found");
+        }
+    }
+
+    private static JsonObject McpResponse(JsonNode? id, JsonNode result) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = id,
+        ["result"] = result,
+    };
+
+    private static async Task WriteMcpErrorAsync(HttpContext context, JsonNode? id, int code, string message)
+    {
+        await WriteMcpAsync(context, new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+        });
+    }
+
+    private static async Task WriteMcpAsync(HttpContext context, JsonObject response)
+    {
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(response.ToJsonString());
     }
 
     private bool IsAuthorized(HttpContext context)
