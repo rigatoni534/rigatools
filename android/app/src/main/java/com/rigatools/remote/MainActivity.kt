@@ -88,7 +88,11 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
                 state = state,
                 snackbarHostState = snackbarHostState,
                 onSend = viewModel::sendMessage,
-                onDownload = viewModel::download,
+                onRetryOffer = viewModel::download,
+                onRefreshFiles = viewModel::refreshFiles,
+                onDownloadFile = viewModel::downloadFile,
+                onDeleteFile = viewModel::deleteFile,
+                onUpload = viewModel::uploadFile,
                 onDisconnect = viewModel::disconnect,
                 onOpenSettings = { showSettings = true },
             )

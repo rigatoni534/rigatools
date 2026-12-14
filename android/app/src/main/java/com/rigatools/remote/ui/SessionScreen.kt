@@ -1,6 +1,9 @@
 package com.rigatools.remote.ui
 
+import android.net.Uri
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,8 +44,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rigatools.remote.AppUiState
 import com.rigatools.remote.R
+import com.rigatools.remote.net.FileEntry
 import com.rigatools.remote.net.TransferState
 import com.rigatools.remote.net.TransferStatus
+import com.rigatools.remote.net.UploadState
 import com.rigatools.remote.protocol.ChatMessage
 import com.rigatools.remote.protocol.Peer
 
@@ -51,15 +57,23 @@ fun SessionScreen(
     state: AppUiState,
     snackbarHostState: SnackbarHostState,
     onSend: (String) -> Unit,
-    onDownload: (String) -> Unit,
+    onRetryOffer: (String) -> Unit,
+    onRefreshFiles: () -> Unit,
+    onDownloadFile: (String) -> Unit,
+    onDeleteFile: (String) -> Unit,
+    onUpload: (Uri) -> Unit,
     onDisconnect: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val welcome = state.welcome ?: return
     val listState = rememberLazyListState()
     val savedToTemplate = stringResource(R.string.notice_saved_to)
-    val announcedDownloads = remember { mutableSetOf<String>() }
+    val announced = remember { mutableSetOf<String>() }
     var draft by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<FileEntry?>(null) }
+    val uploadLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onUpload(uri)
+    }
 
     val peers = state.peers.filter { it.peerId != welcome.session.peerId }
 
@@ -70,14 +84,18 @@ fun SessionScreen(
         }
     }
 
-    LaunchedEffect(state.transfers) {
-        state.transfers
+    LaunchedEffect(state.transfers, state.files) {
+        val saved = state.transfers
             .filter { it.status == TransferStatus.Saved && it.savedPath != null }
-            .forEach { transfer ->
-                if (announcedDownloads.add(transfer.offer.transferId)) {
-                    snackbarHostState.showSnackbar(savedToTemplate.format(transfer.savedPath))
-                }
+            .map { it.offer.transferId to it.savedPath!! } +
+            state.files
+                .filter { it.status == TransferStatus.Saved && it.savedPath != null }
+                .map { it.file.transferId to it.savedPath!! }
+        saved.forEach { (transferId, path) ->
+            if (announced.add(transferId)) {
+                snackbarHostState.showSnackbar(savedToTemplate.format(path))
             }
+        }
     }
 
     Scaffold(
@@ -137,12 +155,65 @@ fun SessionScreen(
                     items(peers, key = { it.peerId }) { peer -> PeerRow(peer) }
                 }
 
-                item(key = "files-header") { SectionHeader(R.string.section_files) }
-                if (state.transfers.isEmpty()) {
+                item(key = "files-header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.section_files),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefreshFiles) {
+                            Text(stringResource(R.string.action_refresh))
+                        }
+                        TextButton(onClick = { uploadLauncher.launch(arrayOf("*/*")) }) {
+                            Text(stringResource(R.string.action_upload))
+                        }
+                    }
+                }
+                if (state.filesLoading) {
+                    item(key = "files-loading") {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                        )
+                    }
+                }
+                state.filesError?.let { error ->
+                    item(key = "files-error") {
+                        Text(
+                            text = transferFailureText(error),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                if (state.files.isEmpty() && !state.filesLoading) {
                     item(key = "files-empty") { EmptyLine(R.string.files_empty) }
                 } else {
-                    items(state.transfers, key = { it.offer.transferId }) { transfer ->
-                        FileRow(transfer = transfer, onDownload = onDownload)
+                    items(state.files, key = { "file-${it.file.transferId}" }) { entry ->
+                        FileListRow(
+                            entry = entry,
+                            onDownload = onDownloadFile,
+                            onDeleteRequest = { pendingDelete = entry },
+                        )
+                    }
+                }
+
+                if (state.transfers.isNotEmpty() || state.uploads.isNotEmpty()) {
+                    item(key = "transfers-header") { SectionHeader(R.string.section_transfers) }
+                    items(state.transfers, key = { "offer-${it.offer.transferId}" }) { transfer ->
+                        OfferRow(transfer = transfer, onRetry = onRetryOffer)
+                    }
+                    items(state.uploads, key = { "upload-${it.transferId}" }) { upload ->
+                        UploadRow(upload)
                     }
                 }
 
@@ -194,6 +265,29 @@ fun SessionScreen(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.delete_title)) },
+            text = { Text(stringResource(R.string.delete_message, entry.file.name)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteFile(entry.file.transferId)
+                        pendingDelete = null
+                    },
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -283,7 +377,103 @@ private fun PeerRow(peer: Peer) {
 }
 
 @Composable
-private fun FileRow(transfer: TransferState, onDownload: (String) -> Unit) {
+private fun FileListRow(
+    entry: FileEntry,
+    onDownload: (String) -> Unit,
+    onDeleteRequest: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.file.name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(
+                    R.string.file_meta,
+                    Formatter.formatShortFileSize(LocalContext.current, entry.file.size),
+                    if (entry.file.direction == "download") {
+                        stringResource(R.string.file_direction_download)
+                    } else {
+                        stringResource(R.string.file_direction_upload)
+                    },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val date = formatFileDate(entry.file.createdAt)
+            if (date.isNotEmpty()) {
+                Text(
+                    text = date,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            when (entry.status) {
+                TransferStatus.Downloading -> {
+                    LinearProgressIndicator(
+                        progress = { entry.progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.file_downloading, (entry.progress * 100).toInt()),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+
+                TransferStatus.Saved -> Text(
+                    text = stringResource(R.string.file_saved, entry.savedPath.orEmpty()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                TransferStatus.Failed -> Text(
+                    text = transferFailureText(entry.failure),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                else -> Unit
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (entry.file.direction == "download" &&
+                entry.status != TransferStatus.Downloading &&
+                entry.status != TransferStatus.Saved
+            ) {
+                TextButton(onClick = { onDownload(entry.file.transferId) }) {
+                    Text(
+                        stringResource(
+                            if (entry.status == TransferStatus.Failed) {
+                                R.string.action_retry
+                            } else {
+                                R.string.action_download
+                            },
+                        ),
+                    )
+                }
+            }
+            TextButton(onClick = onDeleteRequest) {
+                Text(stringResource(R.string.action_delete))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfferRow(transfer: TransferState, onRetry: (String) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -303,6 +493,12 @@ private fun FileRow(transfer: TransferState, onDownload: (String) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when (transfer.status) {
+                TransferStatus.Offered -> Text(
+                    text = stringResource(R.string.file_starting),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
                 TransferStatus.Downloading -> {
                     LinearProgressIndicator(
                         progress = { transfer.progress },
@@ -325,29 +521,85 @@ private fun FileRow(transfer: TransferState, onDownload: (String) -> Unit) {
                 )
 
                 TransferStatus.Failed -> Text(
-                    text = stringResource(R.string.file_failed, transfer.failure.orEmpty()),
+                    text = transferFailureText(transfer.failure),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 2.dp),
                 )
 
-                TransferStatus.Offered -> Unit
+                else -> Unit
             }
         }
-        when (transfer.status) {
-            TransferStatus.Offered -> Button(
-                onClick = { onDownload(transfer.offer.transferId) },
-                modifier = Modifier.padding(start = 12.dp),
-            ) {
-                Text(stringResource(R.string.action_download))
-            }
-
-            TransferStatus.Failed -> TextButton(
-                onClick = { onDownload(transfer.offer.transferId) },
+        if (transfer.status == TransferStatus.Failed) {
+            TextButton(
+                onClick = { onRetry(transfer.offer.transferId) },
                 modifier = Modifier.padding(start = 12.dp),
             ) {
                 Text(stringResource(R.string.action_retry))
             }
+        }
+    }
+}
+
+@Composable
+private fun UploadRow(upload: UploadState) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = upload.name,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = Formatter.formatShortFileSize(LocalContext.current, upload.size),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        when (upload.status) {
+            TransferStatus.Offered -> Text(
+                text = stringResource(R.string.file_waiting_pc),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+
+            TransferStatus.Uploading -> {
+                LinearProgressIndicator(
+                    progress = { upload.progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
+                Text(
+                    text = stringResource(R.string.file_uploading, (upload.progress * 100).toInt()),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+
+            TransferStatus.Confirming -> Text(
+                text = stringResource(R.string.file_confirming),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+
+            TransferStatus.Saved -> Text(
+                text = upload.savedPath?.let { stringResource(R.string.file_saved_on_pc, it) }
+                    ?: stringResource(R.string.file_saved_on_pc_unknown),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+
+            TransferStatus.Failed -> Text(
+                text = transferFailureText(upload.failure),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 2.dp),
+            )
 
             else -> Unit
         }
