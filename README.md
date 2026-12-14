@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/rigatoni534/rigatools/main/pages/served/favicon.png" alt="Rigatools mark" width="96" />
+
 # Rigatools
 
 Tools by rigatoni. A Windows desktop suite with an Android remote app.

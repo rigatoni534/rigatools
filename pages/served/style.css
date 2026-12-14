@@ -36,7 +36,7 @@ h1, h2, h3 { font-family: var(--font); margin: 0; }
 
 mdui-top-app-bar { background: rgb(var(--mdui-color-surface)); }
 mdui-top-app-bar-title { font-family: var(--font); font-weight: 650; }
-.brand-icon { font-size: 26px; color: rgb(var(--mdui-color-primary)); margin: 0 4px 0 12px; align-self: center; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; margin: 0 8px 0 12px; align-self: center; display: block; }
 .nav { display: flex; gap: 4px; margin-right: 8px; }
 .nav a { text-decoration: none; }
 .nav a.active { color: rgb(var(--mdui-color-primary)); }
