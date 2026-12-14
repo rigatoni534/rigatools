@@ -41,6 +41,10 @@
 
     <!-- Session screen -->
     <string name="session_connected">Connected</string>
+    <string name="session_notification_channel">Session</string>
+    <string name="session_notification_channel_description">Keeps the phone connected to the PC.</string>
+    <string name="session_notification_title">Connected to %1$s</string>
+    <string name="session_notification_text">The session stays open while you use other apps.</string>
     <string name="session_server">Connected to %1$s</string>
     <string name="session_server_detail">Rigatools %1$s · protocol %2$d · port %3$d</string>
     <string name="session_capabilities">The PC can do: %1$s</string>

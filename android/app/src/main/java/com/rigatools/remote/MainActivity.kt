@@ -1,7 +1,12 @@
 package com.rigatools.remote
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
@@ -27,8 +32,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rigatools.remote.data.ThemeMode
+import com.rigatools.remote.session.SessionService
 import com.rigatools.remote.ui.ConnectScreen
 import com.rigatools.remote.ui.SessionScreen
 import com.rigatools.remote.ui.SettingsSheet
@@ -61,9 +68,32 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
     }
     val snackbarHostState = remember { SnackbarHostState() }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var askedForNotifications by rememberSaveable { mutableStateOf(false) }
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted && state.screen == Screen.Session) {
+            // Re-post now that the notification is visible.
+            SessionService.start(context, state.welcome?.server?.name.orEmpty())
+        }
+    }
     val notice = state.notice
     val noticeMessage = if (notice != null) noticeText(notice) else null
     val showUpdateDialog = update.promptVisible && update.release != null
+
+    LaunchedEffect(state.screen) {
+        if (!askedForNotifications &&
+            state.screen == Screen.Session &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedForNotifications = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(update.status, update.downloadedPath) {
         if (update.status == UpdateStatus.ReadyToInstall && update.downloadedPath != null) {

@@ -3,6 +3,7 @@ package com.rigatools.remote.session
 import android.app.Application
 import android.os.Build
 import android.os.Environment
+import android.util.Log
 import com.rigatools.remote.data.SecureTokenStore
 import com.rigatools.remote.data.SettingsStore
 import com.rigatools.remote.net.Failure
@@ -43,6 +44,7 @@ class SessionRepository(private val application: Application) {
     private var host: String = ""
     private var port: Int = Protocol.DEFAULT_PORT
     private var userClosed = false
+    private var serviceRunning = false
 
     init {
         // A live session before the process died: connect again without user input.
@@ -50,6 +52,7 @@ class SessionRepository(private val application: Application) {
         val savedHost = settings.host
         if (settings.sessionActive && !savedToken.isNullOrEmpty() && savedHost.isNotEmpty()) {
             val savedPort = settings.port.toIntOrNull() ?: Protocol.DEFAULT_PORT
+            Log.d(TAG, "auto-connect to saved session $savedHost:$savedPort")
             connect(savedHost, savedPort, savedToken)
         }
     }
@@ -117,6 +120,12 @@ class SessionRepository(private val application: Application) {
         _session.value = state
         when (state.phase) {
             SessionState.Phase.Ready -> {
+                // Keep the process out of the cached state for the life of the session.
+                if (!serviceRunning) {
+                    serviceRunning = true
+                    Log.d(TAG, "session Ready")
+                    SessionService.start(application, state.welcome?.server?.name.orEmpty())
+                }
                 settings.sessionActive = true
                 if (host.isNotEmpty()) {
                     settings.host = host
@@ -127,6 +136,11 @@ class SessionRepository(private val application: Application) {
             }
 
             SessionState.Phase.Closed -> {
+                Log.d(TAG, "session Closed userClosed=$userClosed failure=${state.failure}")
+                if (serviceRunning) {
+                    serviceRunning = false
+                    SessionService.stop(application)
+                }
                 if (userClosed) return
                 // A refused token or protocol mismatch will not fix itself on the next start.
                 val failure = state.failure
@@ -137,6 +151,10 @@ class SessionRepository(private val application: Application) {
 
             else -> Unit
         }
+    }
+
+    private companion object {
+        const val TAG = "RigatoolsSession"
     }
 
     private fun deviceName(): String =
