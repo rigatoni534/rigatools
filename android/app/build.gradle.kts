@@ -78,4 +78,13 @@ dependencies {
     implementation("androidx.core:core:1.19.1")
     // WebSocket control channel for protocol v1. OkHttp also streams the file downloads.
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    // CameraX shows the viewfinder; ML Kit reads the QR code in its frames.
+    implementation("androidx.camera:camera-core:1.6.2")
+    implementation("androidx.camera:camera-camera2:1.6.2")
+    implementation("androidx.camera:camera-lifecycle:1.6.2")
+    implementation("androidx.camera:camera-view:1.6.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    testImplementation("junit:junit:4.13.2")
 }
