@@ -75,12 +75,21 @@ hidden. The dashboard only binds loopback and the Tailscale interface.
 
 The window has **Fix issue**, **Speed up**, **Control computer**, **Client** and **Settings** tabs.
 
-- **Fix issue** runs a diagnosis turn, keeps the reply transcript, and only enables **Confirm changes** after a diagnosis. The confirmation starts a separate change turn and records it on the dashboard. Freebuff 0.2.39 has no plan or read-only switch: the diagnosis prompt asks the provider not to edit or run changes, but Rigatools cannot enforce that inside the Freebuff TUI. Treat diagnosis as advisory.
+- **Fix issue** starts each diagnosis with Freebuff in plan mode: Rigatools writes `/plan` into the interactive session, then writes the diagnosis prompt. The CLI's plan mode refuses file writes and changing commands. `/plan` is a slash command inside the session, not a `--help` flag. The next message is the plan turn; the input returns to normal after that message. The app ends that CLI session after the answer.
+- **Confirm changes** starts a new CLI session without `/plan`, in the normal Build mode, so plan mode is off before the fix turn. This is one confirmation turn, and it is recorded on the dashboard. The app does not ask for shell-command approval on this page.
 - **Speed up** lists processes by CPU and memory. Actions only run on a selected row: Efficiency mode, optional Below Normal or Idle priority, and Close. Protected processes are refused. A successful action can be undone in the same session, and the measured before/after state is shown.
 - **Control computer** shows the token-gated MCP endpoint at `http://127.0.0.1:6868/mcp`. Requests without the Rigatools token get 401. `run_command` is off by default and is absent from the tool list while off. Tools include window/process listing, file and folder reads, mouse, keyboard and screenshot.
 - **Client** connects to an MCP server over stdio. No server is bundled; enter a command for one on this PC. The connect button does not run an empty field.
 - The desktop client page is a placeholder for voice and screen sharing; it shows "not built yet" instead of pretending to work.
 - **Settings** detects Freebuff and Claude Code, takes a custom Freebuff path, sets the provider working directory, and controls the MCP server and command switches. Freebuff is the default. Claude Code is built but marked unavailable/unverified on this machine because its paid CLI access is not active.
+
+### Freebuff sign-in
+
+The Freebuff CLI at `C:\Users\Carter\.bun\bin\freebuff.exe` is not signed in. The app shows `Freebuff · unavailable` in the provider bar, says the CLI is found but not signed in on the Settings page, and blocks Fix issue with this message: `Freebuff CLI is installed but not signed in. Sign in to use Fix issue.`
+
+One-time sign-in: run `freebuff login` in a terminal, press Enter at the CLI login screen, then finish in the browser. Rigatools does not ask for the account password and does not open that browser for you. After sign-in, click **Detect again** on Settings. If the CLI is not on the PATH, use **Use this path** with the `freebuff.exe` location.
+
+The `--help` flags do not list `/plan`. It is a session slash command. Run `freebuff` in a project, type `/plan`, then send the diagnosis prompt. The CLI treats that next message as the read-only plan turn and returns the input to normal after it.
 
 ## The window
 
@@ -169,5 +178,5 @@ The suite has 56 tests. It covers the handshake, the token, bad envelopes, unkno
 ## What goes here next
 
 1. Voice relay, screen frames and input events (the `not_implemented` stubs).
-2. Sign in the Freebuff CLI, then exercise the Fix issue turns end to end.
-3. Add a bundled MCP server for the Client tab, and voice/screen for the desktop client.
+2. Add a bundled MCP server for the Client tab, and voice/screen for the desktop client.
+3. Exercise the Fix issue plan and Build turns after the owner signs in once.

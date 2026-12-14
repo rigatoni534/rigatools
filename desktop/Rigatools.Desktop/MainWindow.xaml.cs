@@ -122,7 +122,8 @@ public partial class MainWindow : FluentWindow
             ProviderChoiceText.Text = "Freebuff · unavailable";
             FreebuffStatusText.Text = "Freebuff: CLI installed · not signed in. Sign in in a terminal.";
             ClaudeStatusText.Text = "Claude Code: unavailable on this machine. The paid access is in Claude Desktop.";
-            FreebuffSetupText.Text = "Freebuff CLI 0.2.39 is installed at %USERPROFILE%\\.bun\\bin\\freebuff.exe. It is not signed in. Run `freebuff login` in a terminal, then Detect again.";
+            FreebuffSetupText.Text = "Freebuff CLI 0.2.39 is installed at %USERPROFILE%\\.bun\\bin\\freebuff.exe. It is not signed in. Run `freebuff login` in a terminal, finish the browser sign-in, then Detect again.";
+            FreebuffPlanModeText.Text = "Plan mode: on for each diagnosis turn (/plan). Off for confirmed change turns.";
             FreebuffCliPathBox.Text = CustomPath(AiProviderKind.Freebuff);
             McpServerStatusText.Text = "Enabled. The endpoint requires the Rigatools token.";
             McpEndpointText.Text = "http://127.0.0.1:6868/mcp";
@@ -844,6 +845,9 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        FreebuffPlanModeText.Text = SelectedKind == AiProviderKind.Freebuff
+            ? "Plan mode: on for each diagnosis turn (/plan). Off for confirmed change turns."
+            : "Plan mode: Claude Code uses its plan permission for diagnosis; confirmed changes use acceptEdits.";
         var detection = SelectedKind == AiProviderKind.Claude ? _claudeDetection : _freebuffDetection;
         if (detection is null)
         {
@@ -904,7 +908,16 @@ public partial class MainWindow : FluentWindow
         FixConfirmButton.IsEnabled = false;
         FixCancelButton.IsEnabled = true;
         FixOutputBox.Clear();
-        FixStatusText.Text = $"Running {detection.DisplayName} in {working}…";
+        FreebuffPlanModeText.Text = detection.Kind == AiProviderKind.Freebuff
+            ? allowChanges
+                ? "Plan mode: OFF for this confirmed change turn."
+                : "Plan mode: ON for this diagnosis turn (/plan)."
+            : allowChanges
+                ? "Claude permission mode: acceptEdits for this confirmed change turn."
+                : "Claude permission mode: plan for this diagnosis turn.";
+        FixStatusText.Text = detection.Kind == AiProviderKind.Freebuff && !allowChanges
+            ? $"Running {detection.DisplayName} in plan mode in {working}…"
+            : $"Running {detection.DisplayName} in {working}…";
         _fixCancellation = new CancellationTokenSource();
 
         try
@@ -1000,7 +1013,8 @@ public partial class MainWindow : FluentWindow
         _fixHasDiagnosis = true;
         _fixDiagnosis = output;
         FixConfirmButton.IsEnabled = !_fixApproved;
-        FixStatusText.Text = "Read-only diagnosis complete. Review it, then confirm changes only if you want the provider to edit files.";
+        FreebuffPlanModeText.Text = "Plan mode: the diagnosis turn used /plan and ended. Confirm changes starts a new Build turn with plan mode off.";
+        FixStatusText.Text = "Plan-mode diagnosis complete. Review it, then confirm changes only if you want the provider to edit files.";
     }
 
     private async void FixConfirm_Click(object sender, RoutedEventArgs e)
@@ -1016,6 +1030,9 @@ public partial class MainWindow : FluentWindow
             approved: true);
         AppendTranscript("You", "I confirm machine changes.");
         _fixTurns.Add(new ChatTurn("User", "I confirm machine changes."));
+        FreebuffPlanModeText.Text = SelectedKind == AiProviderKind.Freebuff
+            ? "Plan mode: OFF. This is the confirmed Build turn."
+            : "Claude permission mode: acceptEdits for this confirmed change turn.";
         FixStatusText.Text = $"Confirmed. The provider may edit files in {WorkingDirectory}. No shell command approval is offered by this page.";
         var result = await RunProviderTurnAsync(prompt, allowChanges: true, "fix");
         if (result is null)
@@ -1040,6 +1057,9 @@ public partial class MainWindow : FluentWindow
         AppendTranscript("Assistant", output);
         _fixApproved = true;
         FixConfirmButton.IsEnabled = false;
+        FreebuffPlanModeText.Text = SelectedKind == AiProviderKind.Freebuff
+            ? "Plan mode: OFF. The confirmed Build turn finished."
+            : "Claude permission mode: acceptEdits. The confirmed change turn finished.";
         FixStatusText.Text = "Change run finished. Review the transcript above.";
     }
 
@@ -1067,11 +1087,11 @@ public partial class MainWindow : FluentWindow
         builder.AppendLine(text);
         if (approved)
         {
-            builder.AppendLine("The owner explicitly confirmed machine changes. Make the smallest safe file edits or configuration changes. State exactly which files or settings you touch. Do not install software, change Windows services, delete data, or run destructive commands.");
+            builder.AppendLine("The owner explicitly confirmed machine changes, and plan mode is off for this Build turn. Make the smallest safe file edits or configuration changes. State exactly which files or settings you touch. Do not install software, change Windows services, delete data, or run destructive commands.");
         }
         else
         {
-            builder.AppendLine("This is a READ-ONLY diagnosis. Do not change files, settings, services, installed apps, the registry, or running processes. Do not run commands that change the machine. Explain the likely cause and safe next steps. Mark any step that would change the machine with the word CHANGE.");
+            builder.AppendLine("This is a plan-mode diagnosis (/plan): file writes and changing commands are refused. Explain the likely cause and safe next steps. Mark any step that would change the machine with the word CHANGE.");
         }
 
         return builder.ToString();

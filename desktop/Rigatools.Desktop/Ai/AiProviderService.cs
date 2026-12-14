@@ -135,12 +135,15 @@ public sealed class AiProviderService
 internal static class ProviderHelpers
 {
     // Freebuff has no print mode. The TUI is interactive, so Rigatools sends a turn on stdin,
-    // watches its output, and ends the turn when the stream is quiet. This is deliberately
-    // isolated here so a future JSON/print mode can replace it without touching the UI.
+    // watches its output, and ends the turn when the stream is quiet. Plan mode is a slash
+    // command typed inside this session (/plan), not a command-line flag. The next message is
+    // sent as the plan turn; the CLI then returns its input to normal Build mode.
+    // This is deliberately isolated here so a future JSON/print mode can replace it.
     public static async Task<ProviderTurnResult> RunInteractiveTuiAsync(
         string executable,
         string workingDirectory,
         string prompt,
+        bool planMode,
         Action<string> onOutput,
         CancellationToken cancellationToken)
     {
@@ -226,7 +229,15 @@ internal static class ProviderHelpers
                 }
             });
 
-            await Task.Delay(TimeSpan.FromMilliseconds(900), cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(1500), cancellationToken);
+            if (planMode)
+            {
+                // /plan switches the input to Plan mode. The next line is the plan turn.
+                await process.StandardInput.WriteAsync("/plan\r");
+                await process.StandardInput.FlushAsync(cancellationToken);
+                await Task.Delay(TimeSpan.FromMilliseconds(700), cancellationToken);
+            }
+
             await process.StandardInput.WriteAsync(prompt.ReplaceLineEndings(" ") + "\r");
             await process.StandardInput.FlushAsync(cancellationToken);
 
@@ -565,10 +576,14 @@ internal sealed class FreebuffCliProvider : IAiProvider
             return Task.FromResult(new ProviderTurnResult(-1, "", false, "The Freebuff CLI executable was not found."));
         }
 
+        // A diagnosis turn uses /plan, which refuses file writes and changing commands.
+        // A confirmed change turn starts in normal Build mode, so the next confirmation
+        // cannot inherit Plan mode. Each turn is a fresh CLI session.
         return ProviderHelpers.RunInteractiveTuiAsync(
             request.Executable,
             request.WorkingDirectory,
             request.Prompt,
+            planMode: !request.AllowChanges,
             onOutput,
             cancellationToken);
     }

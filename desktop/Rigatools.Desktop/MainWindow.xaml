@@ -178,7 +178,7 @@
                     </Grid.RowDefinitions>
                     <StackPanel>
                         <TextBlock Text="Describe the issue" FontSize="18" FontWeight="SemiBold" />
-                        <TextBlock Text="Diagnosis asks the provider not to edit files or run changes. Freebuff has no plan or read-only mode, so this is advisory, not a sandbox. Confirm changes starts a separate turn."
+                        <TextBlock Text="Diagnosis runs in Freebuff plan mode: the app types /plan before the diagnosis prompt. Plan mode refuses file writes and changing commands. Confirm changes starts a new Build turn with plan mode off."
                                    Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
                     </StackPanel>
                     <TextBox x:Name="FixIssueBox" Grid.Row="1" Margin="0,8,0,10" Height="62"
@@ -415,7 +415,10 @@
                                 </StackPanel>
                                 <TextBlock Text="The CLI is a separate install from the desktop app. It needs one sign-in in a terminal; Rigatools cannot ask Freebuff for the account password."
                                            Margin="0,8,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
-                                <TextBlock Text="Freebuff 0.2.39 has no plan/read-only switch. A diagnosis prompt asks it not to edit, but the app cannot enforce that inside the provider. Only the separate change turn is gated by the Confirm changes button."
+                                <TextBlock x:Name="FreebuffPlanModeText"
+                                           Text="Plan mode: on for each diagnosis turn (/plan). Off for confirmed change turns."
+                                           Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
+                                <TextBlock Text="Sign in once in a terminal: run `freebuff login`, press Enter at the login screen, then finish in the browser. Rigatools does not ask for the account password and does not open that browser for you."
                                            Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
