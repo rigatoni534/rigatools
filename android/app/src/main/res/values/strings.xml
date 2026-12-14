@@ -65,12 +65,41 @@
     <string name="theme_auto">Auto</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="settings_updates">Check for updates</string>
+    <string name="settings_updates_checking">Checking for updates…</string>
+    <string name="settings_updates_current">You have the latest version (%1$s).</string>
+    <string name="settings_updates_idle">Installed version %1$s.</string>
+    <string name="settings_updates_available">Version %1$s is available.</string>
+    <string name="settings_updates_downloading">Downloading version %1$s…</string>
+    <string name="settings_updates_ready">Version %1$s is ready to install.</string>
+    <string name="action_check">Check</string>
+    <string name="action_show_update">Show</string>
     <string name="settings_security">Saved token</string>
     <string name="settings_token_saved">A token is saved in the keystore.</string>
     <string name="settings_token_none">No token is saved.</string>
     <string name="action_forget_token">Forget</string>
     <string name="settings_about">About</string>
     <string name="settings_about_detail">Rigatools Remote %1$s · protocol 1 · port 6767</string>
+
+    <!-- Update dialog -->
+    <string name="update_title">Update available</string>
+    <string name="update_title_downloading">Downloading update</string>
+    <string name="update_title_ready">Ready to install</string>
+    <string name="update_summary">Version %1$s is available. You have %2$s.</string>
+    <string name="update_whats_new">What changed</string>
+    <string name="update_progress">%1$d%% downloaded</string>
+    <string name="action_update">Update</string>
+    <string name="action_later">Later</string>
+    <string name="action_install">Install</string>
+    <string name="action_open_settings">Open settings</string>
+    <string name="action_try_again">Try again</string>
+    <string name="update_failure_no_release">No published release was found.</string>
+    <string name="update_failure_network">The update check failed. Check your connection and try again.</string>
+    <string name="update_failure_no_asset">The release has no APK file.</string>
+    <string name="update_failure_not_apk">The download is not a valid APK, so it was removed.</string>
+    <string name="update_failure_download">The download failed. Try again.</string>
+    <string name="update_failure_permission">Allow installs from Rigatools Remote in Android settings, then press Install.</string>
+    <string name="update_failure_install">Android did not open the installer.</string>
 
     <!-- Notices -->
     <string name="notice_not_implemented">The PC does not do that yet.</string>

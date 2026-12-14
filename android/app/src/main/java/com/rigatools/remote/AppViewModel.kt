@@ -1,6 +1,8 @@
 package com.rigatools.remote
 
 import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
@@ -16,11 +18,14 @@ import com.rigatools.remote.protocol.ChatMessage
 import com.rigatools.remote.protocol.Peer
 import com.rigatools.remote.protocol.Protocol
 import com.rigatools.remote.protocol.Welcome
+import com.rigatools.remote.update.UpdateManager
+import com.rigatools.remote.update.UpdateUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +58,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _ui = MutableStateFlow(AppUiState())
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
 
+    // Update state is separate from the session on purpose.
+    private val updates = UpdateManager(application)
+    val updateState: StateFlow<UpdateUiState> = updates.state
+
     private var client: ProtocolClient? = null
     private var sessionJob: Job? = null
     private var sessionToken: String? = null
@@ -68,6 +77,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             hasSavedToken = token != null,
             themeMode = settings.themeMode,
         )
+        scope.launch {
+            delay(AUTO_CHECK_DELAY_MS)
+            updates.check(installedVersion(), manual = false)
+        }
     }
 
     fun onHostChange(value: String) {
@@ -165,8 +178,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(notice = null) }
     }
 
+    fun checkForUpdates() {
+        updates.check(installedVersion(), manual = true)
+    }
+
+    fun downloadUpdate() {
+        updates.download()
+    }
+
+    fun installUpdate(context: Context) {
+        updates.install(context)
+    }
+
+    fun openInstallSettings(context: Context) {
+        updates.openInstallSettings(context)
+    }
+
+    fun showUpdatePrompt() {
+        updates.showPrompt()
+    }
+
+    fun dismissUpdate() {
+        updates.dismiss()
+    }
+
     override fun onCleared() {
         releaseClient()
+        updates.close()
         scope.cancel()
     }
 
@@ -214,6 +252,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         current?.close()
     }
 
+    private fun installedVersion(): String = try {
+        getApplication<Application>().packageManager
+            .getPackageInfo(getApplication<Application>().packageName, 0)
+            .versionName
+            .orEmpty()
+    } catch (e: PackageManager.NameNotFoundException) {
+        ""
+    }
+
     private fun normaliseHost(raw: String): String {
         var value = raw.trim()
         if (value.contains("://")) value = value.substringAfter("://")
@@ -232,5 +279,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val MAX_MESSAGE_LENGTH = 8000
+        const val AUTO_CHECK_DELAY_MS = 3_000L
     }
 }

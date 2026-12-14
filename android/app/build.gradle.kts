@@ -36,6 +36,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    // FileProvider hands the downloaded APK to the system installer.
+    implementation("androidx.core:core:1.19.1")
     // WebSocket control channel for protocol v1. OkHttp also streams the file downloads.
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 }
