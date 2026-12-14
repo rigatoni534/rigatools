@@ -4,12 +4,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Protocol v1 has no TLS: the Tailscale tunnel encrypts the traffic, so ws:// and http:// must work. -->
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Rigatools">
+        android:theme="@style/Theme.Rigatools"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"

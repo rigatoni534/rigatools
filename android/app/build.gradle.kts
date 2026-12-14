@@ -26,6 +26,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -34,4 +35,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    // WebSocket control channel for protocol v1. OkHttp also streams the file downloads.
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
 }
