@@ -1,0 +1,573 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigatools.local/schemas/protocol-v1.json",
+  "title": "Rigatools protocol v1",
+  "description": "One WebSocket text frame of the port 6767 control channel. See shared/protocol.md for the rules. Unknown fields inside payloads are allowed on purpose, so that additive changes stay on v = 1.",
+  "type": "object",
+  "required": ["v", "type", "id", "ts", "payload"],
+  "properties": {
+    "v": {
+      "description": "Protocol version. Only 1 exists.",
+      "const": 1
+    },
+    "type": {
+      "description": "Message type, case sensitive and dot separated.",
+      "type": "string",
+      "enum": [
+        "hello",
+        "welcome",
+        "reject",
+        "message.send",
+        "message.received",
+        "ack",
+        "presence",
+        "file.offer",
+        "file.accept",
+        "file.reject",
+        "file.received",
+        "file.failed",
+        "voice.offer",
+        "voice.answer",
+        "voice.ice",
+        "voice.frame",
+        "voice.end",
+        "screen.start",
+        "screen.stop",
+        "screen.frame",
+        "input.event",
+        "error",
+        "disconnect",
+        "ping",
+        "pong"
+      ]
+    },
+    "id": { "$ref": "#/$defs/uuid" },
+    "ts": { "$ref": "#/$defs/timestamp" },
+    "replyTo": { "$ref": "#/$defs/uuid" },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "hello" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/helloPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "welcome" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/welcomePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "reject" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/rejectPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "message.send" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/messageSendPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "message.received" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/messageReceivedPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ack" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/ackPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "presence" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/presencePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "file.offer" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/fileOfferPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "file.accept" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/fileAcceptPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "file.reject" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/fileRejectPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "file.received" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/fileReceivedPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "file.failed" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/fileFailedPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "voice.offer" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/voiceOfferPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "voice.answer" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/voiceAnswerPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "voice.ice" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/voiceIcePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "voice.frame" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/voiceFramePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "voice.end" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/voiceEndPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "screen.start" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/screenStartPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "screen.stop" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/screenStopPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "screen.frame" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/screenFramePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "input.event" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/inputEventPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "error" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/errorPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "disconnect" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/disconnectPayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "ping" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/noncePayload" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "pong" } }, "required": ["type"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/noncePayload" } } }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "base64": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[a-z2-7]{26}$"
+    },
+    "deviceKind": {
+      "type": "string",
+      "enum": ["desktop", "android", "cli"]
+    },
+    "capability": {
+      "type": "string",
+      "enum": ["message", "file", "voice", "screen.share", "screen.view", "input"]
+    },
+    "device": {
+      "type": "object",
+      "required": ["kind", "name", "appVersion", "capabilities"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/deviceKind" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "appVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/capability" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "peer": {
+      "type": "object",
+      "required": ["peerId", "device", "connectedAt", "remoteAddress"],
+      "properties": {
+        "peerId": { "$ref": "#/$defs/uuid" },
+        "device": { "$ref": "#/$defs/device" },
+        "connectedAt": { "$ref": "#/$defs/timestamp" },
+        "remoteAddress": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "errorCode": {
+      "type": "string",
+      "enum": [
+        "bad_message",
+        "invalid_field",
+        "unsupported_type",
+        "unsupported_version",
+        "auth_failed",
+        "not_allowed",
+        "not_found",
+        "busy",
+        "limit_exceeded",
+        "internal",
+        "timeout"
+      ]
+    },
+    "helloPayload": {
+      "type": "object",
+      "required": ["token", "device"],
+      "properties": {
+        "token": { "$ref": "#/$defs/token" },
+        "device": { "$ref": "#/$defs/device" }
+      }
+    },
+    "welcomePayload": {
+      "type": "object",
+      "required": ["server", "session", "peers", "limits"],
+      "properties": {
+        "server": {
+          "type": "object",
+          "required": ["name", "version", "protocol", "port", "capabilities"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "version": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "protocol": { "const": 1 },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "capabilities": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/capability" },
+              "uniqueItems": true
+            }
+          }
+        },
+        "session": {
+          "type": "object",
+          "required": ["sessionId", "peerId"],
+          "properties": {
+            "sessionId": { "$ref": "#/$defs/uuid" },
+            "peerId": { "$ref": "#/$defs/uuid" }
+          }
+        },
+        "peers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/peer" }
+        },
+        "limits": {
+          "type": "object",
+          "required": ["maxFileBytes", "maxControlBytes", "maxFrameBytes", "voiceFrameMs", "screenMaxFps"],
+          "properties": {
+            "maxFileBytes": { "type": "integer", "minimum": 0 },
+            "maxControlBytes": { "type": "integer", "minimum": 1024 },
+            "maxFrameBytes": { "type": "integer", "minimum": 1024 },
+            "voiceFrameMs": { "type": "integer", "minimum": 10, "maximum": 100 },
+            "screenMaxFps": { "type": "integer", "minimum": 1, "maximum": 10 }
+          }
+        }
+      }
+    },
+    "rejectPayload": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": ["auth_failed", "version_unsupported", "busy", "not_allowed"]
+        },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "retryAfterMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "messageSendPayload": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "to": {
+          "oneOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }]
+        }
+      }
+    },
+    "messageReceivedPayload": {
+      "type": "object",
+      "required": ["messageId", "fromPeerId", "fromName", "text", "sentAt"],
+      "properties": {
+        "messageId": { "$ref": "#/$defs/uuid" },
+        "fromPeerId": { "$ref": "#/$defs/uuid" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "sentAt": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "ackPayload": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "error"] },
+        "detail": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "presencePayload": {
+      "type": "object",
+      "required": ["event", "peers"],
+      "properties": {
+        "event": { "type": "string", "enum": ["snapshot", "joined", "left"] },
+        "peers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/peer" }
+        },
+        "peer": { "$ref": "#/$defs/peer" }
+      }
+    },
+    "fileOfferPayload": {
+      "type": "object",
+      "required": ["transferId", "name", "size", "mime"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "size": { "type": "integer", "minimum": 0 },
+        "mime": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "downloadUrl": {
+          "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 512 }, { "type": "null" }]
+        }
+      }
+    },
+    "fileAcceptPayload": {
+      "type": "object",
+      "required": ["transferId"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/uuid" },
+        "uploadUrl": {
+          "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 512 }, { "type": "null" }]
+        },
+        "resumeFrom": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "fileRejectPayload": {
+      "type": "object",
+      "required": ["transferId", "reason"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/uuid" },
+        "reason": {
+          "type": "string",
+          "enum": ["declined", "too_large", "no_space", "unsupported_name", "busy"]
+        }
+      }
+    },
+    "fileReceivedPayload": {
+      "type": "object",
+      "required": ["transferId", "name", "size", "sha256", "savedPath", "fromPeerId"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "size": { "type": "integer", "minimum": 0 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "savedPath": { "type": "string", "minLength": 1 },
+        "fromPeerId": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "fileFailedPayload": {
+      "type": "object",
+      "required": ["transferId", "reason"],
+      "properties": {
+        "transferId": { "$ref": "#/$defs/uuid" },
+        "reason": {
+          "type": "string",
+          "enum": ["cancelled", "hash_mismatch", "size_mismatch", "io_error", "timeout", "token_invalid"]
+        }
+      }
+    },
+    "voiceOfferPayload": {
+      "type": "object",
+      "required": ["callId", "audio"],
+      "properties": {
+        "callId": { "$ref": "#/$defs/uuid" },
+        "to": {
+          "oneOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }]
+        },
+        "audio": {
+          "type": "object",
+          "required": ["codec", "sampleRate", "channels", "frameMs"],
+          "properties": {
+            "codec": { "type": "string", "enum": ["pcm16"] },
+            "sampleRate": { "const": 16000 },
+            "channels": { "const": 1 },
+            "frameMs": { "const": 20 }
+          }
+        }
+      }
+    },
+    "voiceAnswerPayload": {
+      "type": "object",
+      "required": ["callId", "accept"],
+      "properties": {
+        "callId": { "$ref": "#/$defs/uuid" },
+        "accept": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "enum": ["declined", "busy", "no_microphone", "permission_denied"]
+        }
+      }
+    },
+    "voiceIcePayload": {
+      "type": "object",
+      "required": ["callId", "candidate", "sdpMid", "sdpMLineIndex"],
+      "properties": {
+        "callId": { "$ref": "#/$defs/uuid" },
+        "candidate": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "sdpMid": { "type": "string", "maxLength": 32 },
+        "sdpMLineIndex": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "voiceFramePayload": {
+      "type": "object",
+      "required": ["callId", "seq", "data"],
+      "properties": {
+        "callId": { "$ref": "#/$defs/uuid" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "data": { "$ref": "#/$defs/base64", "maxLength": 5464 }
+      }
+    },
+    "voiceEndPayload": {
+      "type": "object",
+      "required": ["callId", "reason"],
+      "properties": {
+        "callId": { "$ref": "#/$defs/uuid" },
+        "reason": {
+          "type": "string",
+          "enum": ["hangup", "declined", "timeout", "error", "server_shutdown"]
+        }
+      }
+    },
+    "screenStartPayload": {
+      "type": "object",
+      "required": ["shareId", "display", "maxWidth", "fps", "format", "quality", "includeCursor"],
+      "properties": {
+        "shareId": { "$ref": "#/$defs/uuid" },
+        "display": { "type": "integer", "minimum": -1, "maximum": 15 },
+        "maxWidth": { "type": "integer", "minimum": 160, "maximum": 3840 },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "format": { "type": "string", "enum": ["jpeg"] },
+        "quality": { "type": "integer", "minimum": 20, "maximum": 90 },
+        "includeCursor": { "type": "boolean" }
+      }
+    },
+    "screenStopPayload": {
+      "type": "object",
+      "required": ["shareId", "reason"],
+      "properties": {
+        "shareId": { "$ref": "#/$defs/uuid" },
+        "reason": {
+          "type": "string",
+          "enum": ["user", "peer_left", "permission_revoked", "error"]
+        }
+      }
+    },
+    "screenFramePayload": {
+      "type": "object",
+      "required": ["shareId", "seq", "width", "height", "format", "data"],
+      "properties": {
+        "shareId": { "$ref": "#/$defs/uuid" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 8192 },
+        "format": { "type": "string", "enum": ["jpeg"] },
+        "data": { "$ref": "#/$defs/base64", "maxLength": 2700000 }
+      }
+    },
+    "inputEventPayload": {
+      "oneOf": [
+        { "$ref": "#/$defs/inputPointerMove" },
+        { "$ref": "#/$defs/inputPointerButton" },
+        { "$ref": "#/$defs/inputWheel" },
+        { "$ref": "#/$defs/inputKey" },
+        { "$ref": "#/$defs/inputText" }
+      ]
+    },
+    "inputPointerMove": {
+      "type": "object",
+      "required": ["kind", "x", "y"],
+      "properties": {
+        "kind": { "const": "pointer.move" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "inputPointerButton": {
+      "type": "object",
+      "required": ["kind", "x", "y", "button", "action"],
+      "properties": {
+        "kind": { "const": "pointer.button" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "button": { "type": "string", "enum": ["left", "right", "middle"] },
+        "action": { "type": "string", "enum": ["down", "up", "click"] }
+      }
+    },
+    "inputWheel": {
+      "type": "object",
+      "required": ["kind", "dx", "dy"],
+      "properties": {
+        "kind": { "const": "wheel" },
+        "dx": { "type": "number", "minimum": -10, "maximum": 10 },
+        "dy": { "type": "number", "minimum": -10, "maximum": 10 }
+      }
+    },
+    "inputKey": {
+      "type": "object",
+      "required": ["kind", "code", "action"],
+      "properties": {
+        "kind": { "const": "key" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "action": { "type": "string", "enum": ["down", "up", "press"] },
+        "modifiers": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["ctrl", "alt", "shift", "meta"] },
+          "uniqueItems": true
+        }
+      }
+    },
+    "inputText": {
+      "type": "object",
+      "required": ["kind", "text"],
+      "properties": {
+        "kind": { "const": "text" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "errorPayload": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "$ref": "#/$defs/errorCode" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "fatal": { "type": "boolean" }
+      }
+    },
+    "disconnectPayload": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": ["client_close", "server_shutdown", "idle_timeout", "auth_failed", "replaced", "error"]
+        },
+        "message": { "type": "string", "maxLength": 512 },
+        "reconnectAfterMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "noncePayload": {
+      "type": "object",
+      "required": ["nonce"],
+      "properties": {
+        "nonce": { "type": "string", "minLength": 1, "maxLength": 32 }
+      }
+    }
+  }
+}
