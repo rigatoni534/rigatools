@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   desktop:
-    name: Windows exe
+    name: Windows exe and MSI
     runs-on: windows-latest
     steps:
       - name: Checkout the windows branch
@@ -30,6 +30,21 @@ jobs:
         with:
           name: desktop-zip
           path: Rigatools-win-x64.zip
+          if-no-files-found: error
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          # Use the dotnet on PATH. The wixproj pulls the WiX SDK and extensions from NuGet, so no WiX install is needed.
+          dotnet build desktop/Rigatools.Installer/Rigatools.Installer.wixproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = 'desktop/Rigatools.Installer/bin/x64/Release/Rigatools.msi'
+          if (-not (Test-Path $msi)) { throw "The MSI was not found at $msi." }
+          Copy-Item $msi Rigatools.msi
+          Get-Item Rigatools.msi | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi
+          path: Rigatools.msi
           if-no-files-found: error
 
   android:
@@ -120,6 +135,7 @@ jobs:
         run: |
           gh release create "v$VERSION" \
             artifacts/desktop-zip/Rigatools-win-x64.zip \
+            artifacts/msi/Rigatools.msi \
             artifacts/apk/Rigatools-remote.apk \
             --draft \
             --title "Rigatools v$VERSION" \
