@@ -2,7 +2,10 @@ using System.Text.Json;
 
 namespace Rigatools.Core.Server;
 
-/// <summary>Optional JSON settings file. Command line flags win over the file.</summary>
+/// <summary>
+/// Optional JSON settings file. Command line flags win over the file.
+/// ForceBind is not here on purpose: a forced bind needs the explicit --force-bind flag.
+/// </summary>
 public sealed class ServerConfig
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -14,7 +17,6 @@ public sealed class ServerConfig
 
     public int? Port { get; init; }
     public string? BindAddress { get; init; }
-    public bool? ForceBind { get; init; }
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Rigatools", "server.json");

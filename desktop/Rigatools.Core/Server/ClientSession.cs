@@ -7,7 +7,7 @@ using Rigatools.Core.Protocol;
 namespace Rigatools.Core.Server;
 
 /// <summary>One WebSocket connection: handshake, then the message router.</summary>
-internal sealed class ClientSession
+internal sealed partial class ClientSession
 {
     private readonly RigatoolsServer _server;
     private readonly WebSocket _socket;
@@ -38,6 +38,7 @@ internal sealed class ClientSession
         {
             _server.Registry.Add(peer);
             registered = true;
+            _server.NotifyPeersChanged();
             await BroadcastPresenceAsync("joined", peer, cancellationToken).ConfigureAwait(false);
             _log.LogInformation("Client {Name} ({Kind}) from {Remote} is ready", peer.Name, peer.Kind, _remote);
             await LoopAsync(cancellationToken).ConfigureAwait(false);
@@ -55,6 +56,7 @@ internal sealed class ClientSession
             if (registered)
             {
                 _server.Registry.Remove(peer.PeerId);
+                _server.NotifyPeersChanged();
                 await BroadcastPresenceAsync("left", peer, CancellationToken.None).ConfigureAwait(false);
             }
 
@@ -231,6 +233,10 @@ internal sealed class ClientSession
                 _log.LogWarning("Client {Name} reported an error: {Message}", _peer!.Name, ReadShortString(envelope.Payload, "message"));
                 return true;
 
+            case MessageTypes.FileOffer:
+                await HandleFileOfferAsync(envelope, cancellationToken).ConfigureAwait(false);
+                return true;
+
             case MessageTypes.MessageSend:
                 await HandleMessageSendAsync(envelope, cancellationToken).ConfigureAwait(false);
                 return true;
@@ -366,7 +372,7 @@ internal sealed class ClientSession
             writer.WriteNumber("port", _server.BoundPort);
             writer.WritePropertyName("capabilities");
             writer.WriteStartArray();
-            foreach (var capability in new[] { "message" })
+            foreach (var capability in new[] { "message", "file" })
             {
                 writer.WriteStringValue(capability);
             }

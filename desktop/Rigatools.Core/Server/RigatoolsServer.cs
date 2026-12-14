@@ -11,11 +11,16 @@ namespace Rigatools.Core.Server;
 
 /// <summary>
 /// The port 6767 server from shared/protocol.md version 1.
-/// Version 1 of this class implements the handshake, presence, messages, ping/pong and disconnect.
-/// Feature messages answer with not_implemented until their handlers land.
+/// It implements the handshake, presence, messages, ping/pong, disconnect and file transfer.
+/// Voice, screen and input answer with not_implemented until their handlers land.
 /// </summary>
 public sealed class RigatoolsServer : IAsyncDisposable
 {
+    private static readonly string DefaultReceiveFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        "Downloads",
+        "Rigatools");
+
     private readonly ServerOptions _options;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
@@ -45,6 +50,8 @@ public sealed class RigatoolsServer : IAsyncDisposable
             Token = store.LoadOrCreate();
             TokenPath = store.FilePath;
         }
+
+        Files = new FileStore(options.ReceiveFolder ?? DefaultReceiveFolder, _log);
     }
 
     public string Token { get; }
@@ -58,10 +65,26 @@ public sealed class RigatoolsServer : IAsyncDisposable
 
     public IReadOnlyList<ConnectedPeer> Peers => _peers.Snapshot();
 
+    public bool IsRunning => _app is not null;
+
+    public FileStore Files { get; }
+
+    /// <summary>Folder that receives uploads. Can change while the server runs.</summary>
+    public string ReceiveFolder
+    {
+        get => Files.ReceiveFolder;
+        set => Files.ChangeFolder(value);
+    }
+
+    /// <summary>Raised after a client joins or leaves.</summary>
+    public event EventHandler? PeersChanged;
+
     internal string ExpectedToken => Token;
     internal PeerRegistry Registry => _peers;
     internal string ServerName => _options.ServerName;
     internal string ServerVersion => _options.Version;
+
+    internal void NotifyPeersChanged() => PeersChanged?.Invoke(this, EventArgs.Empty);
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -74,6 +97,14 @@ public sealed class RigatoolsServer : IAsyncDisposable
         if (decision.Warning is not null)
         {
             _log.LogWarning("{Warning}", decision.Warning);
+        }
+
+        if (decision.Kind == BindKind.Forced)
+        {
+            _log.LogWarning(
+                "PLAIN TEXT on {Address}:{Port}. This address is not Tailscale. Anyone who can reach it can connect and the token is the only protection.",
+                decision.Address,
+                decision.Port);
         }
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -103,11 +134,13 @@ public sealed class RigatoolsServer : IAsyncDisposable
         }
 
         _log.LogInformation(
-            "Listening on {Address}:{Port} ({Kind}). Token file: {TokenFile}",
+            "Listening on {Address}:{Port} ({Kind}). Files: {Folder}. Token file: {TokenFile}",
             decision.Address,
             _boundPort,
             decision.Kind,
+            Files.ReceiveFolder,
             TokenPath ?? "(from options)");
+
     }
 
     public async Task StopAsync()
@@ -149,16 +182,290 @@ public sealed class RigatoolsServer : IAsyncDisposable
 
         app.Map("/ws", HandleWebSocketAsync);
 
-        app.MapGet("/files", () => NotImplementedResult());
-        app.MapMethods("/files/{transferId}", ["GET", "PUT", "DELETE"], () => NotImplementedResult());
+        app.MapGet("/files", ListFilesAsync);
+        app.MapPut("/files/{transferId}", UploadFileAsync);
+        app.MapGet("/files/{transferId}", DownloadFileAsync);
+        app.MapDelete("/files/{transferId}", DeleteFileAsync);
+
         app.MapFallback(() => Results.Json(
             new { v = ProtocolConstants.Version, error = "not_found" },
             statusCode: StatusCodes.Status404NotFound));
     }
 
-    private static IResult NotImplementedResult() => Results.Json(
-        new { v = ProtocolConstants.Version, error = ErrorCodes.NotImplemented },
-        statusCode: StatusCodes.Status501NotImplemented);
+    private bool IsAuthorized(HttpContext context)
+    {
+        var token = context.Request.Headers["X-Rigatools-Token"].ToString();
+        if (TokenStore.Matches(Token, token))
+        {
+            return true;
+        }
+
+        _log.LogWarning(
+            "Rejected {Method} {Path} from {Remote}: wrong or missing token",
+            context.Request.Method,
+            context.Request.Path,
+            context.Connection.RemoteIpAddress);
+        return false;
+    }
+
+    private static Task WriteErrorAsync(HttpContext context, string code, int status)
+    {
+        context.Response.StatusCode = status;
+        return context.Response.WriteAsJsonAsync(new { v = ProtocolConstants.Version, error = code });
+    }
+
+    private async Task ListFilesAsync(HttpContext context)
+    {
+        if (!IsAuthorized(context))
+        {
+            await WriteErrorAsync(context, ErrorCodes.AuthFailed, StatusCodes.Status401Unauthorized).ConfigureAwait(false);
+            return;
+        }
+
+        var files = Files.List().Select(entry => new
+        {
+            transferId = entry.TransferId,
+            name = entry.Name,
+            size = entry.Size,
+            sha256 = entry.Sha256,
+            createdAt = ProtocolConstants.Timestamp(entry.CreatedAt),
+            direction = entry.Direction,
+        });
+
+        await context.Response.WriteAsJsonAsync(new
+        {
+            v = ProtocolConstants.Version,
+            files,
+        }).ConfigureAwait(false);
+    }
+
+    private async Task UploadFileAsync(HttpContext context, string transferId)
+    {
+        if (!IsAuthorized(context))
+        {
+            await WriteErrorAsync(context, ErrorCodes.AuthFailed, StatusCodes.Status401Unauthorized).ConfigureAwait(false);
+            return;
+        }
+
+        if (!Guid.TryParse(transferId, out var id) || !Files.TryClaim(id, out var pending) || pending is null)
+        {
+            await WriteErrorAsync(context, ErrorCodes.NotFound, StatusCodes.Status404NotFound).ConfigureAwait(false);
+            return;
+        }
+
+        if (context.Request.ContentLength is not { } length)
+        {
+            await NotifyFileFailedAsync(pending, "size_mismatch").ConfigureAwait(false);
+            await WriteErrorAsync(context, ErrorCodes.InvalidField, StatusCodes.Status411LengthRequired).ConfigureAwait(false);
+            return;
+        }
+
+        if (length != pending.Size)
+        {
+            await NotifyFileFailedAsync(pending, "size_mismatch").ConfigureAwait(false);
+            await WriteErrorAsync(context, "size_mismatch", StatusCodes.Status400BadRequest).ConfigureAwait(false);
+            return;
+        }
+
+        var result = await Files.SaveAsync(pending, context.Request.Body, context.RequestAborted).ConfigureAwait(false);
+        if (result.Entry is null)
+        {
+            var error = result.Error ?? "io_error";
+            await NotifyFileFailedAsync(pending, error).ConfigureAwait(false);
+            var status = error == "limit_exceeded" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest;
+            await WriteErrorAsync(context, error, status).ConfigureAwait(false);
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status200OK;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            v = ProtocolConstants.Version,
+            transferId = result.Entry.TransferId,
+            name = result.Entry.Name,
+            size = result.Entry.Size,
+            sha256 = result.Entry.Sha256,
+        }).ConfigureAwait(false);
+
+        await NotifyFileReceivedAsync(pending, result.Entry).ConfigureAwait(false);
+    }
+
+    private async Task DownloadFileAsync(HttpContext context, string transferId)
+    {
+        if (!IsAuthorized(context))
+        {
+            await WriteErrorAsync(context, ErrorCodes.AuthFailed, StatusCodes.Status401Unauthorized).ConfigureAwait(false);
+            return;
+        }
+
+        var entry = Files.Get(transferId);
+        var path = entry is null ? null : Files.PathFor(entry);
+        if (entry is null || path is null)
+        {
+            await WriteErrorAsync(context, ErrorCodes.NotFound, StatusCodes.Status404NotFound).ConfigureAwait(false);
+            return;
+        }
+
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            81920,
+            FileOptions.Asynchronous);
+
+        context.Response.ContentType = "application/octet-stream";
+        context.Response.Headers["Content-Disposition"] = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(entry.Name)}";
+
+        var rangeHeader = context.Request.Headers.Range.ToString();
+        if (TryParseRange(rangeHeader, entry.Size, out var start, out var end))
+        {
+            var length = end - start + 1;
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange = $"bytes {start}-{end}/{entry.Size}";
+            context.Response.ContentLength = length;
+            stream.Seek(start, SeekOrigin.Begin);
+            await CopyRangeAsync(stream, context.Response.Body, length, context.RequestAborted).ConfigureAwait(false);
+            return;
+        }
+
+        context.Response.ContentLength = entry.Size;
+        await stream.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    private async Task DeleteFileAsync(HttpContext context, string transferId)
+    {
+        if (!IsAuthorized(context))
+        {
+            await WriteErrorAsync(context, ErrorCodes.AuthFailed, StatusCodes.Status401Unauthorized).ConfigureAwait(false);
+            return;
+        }
+
+        if (!Files.Delete(transferId))
+        {
+            await WriteErrorAsync(context, ErrorCodes.NotFound, StatusCodes.Status404NotFound).ConfigureAwait(false);
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status204NoContent;
+    }
+
+    private async Task NotifyFileReceivedAsync(PendingUpload pending, FileEntry entry)
+    {
+        var peer = _peers.Get(pending.PeerId);
+        if (peer is null)
+        {
+            return;
+        }
+
+        var json = Envelope.Create(MessageTypes.FileReceived, writer =>
+        {
+            writer.WriteString("transferId", entry.TransferId);
+            writer.WriteString("name", entry.Name);
+            writer.WriteNumber("size", entry.Size);
+            writer.WriteString("sha256", entry.Sha256);
+            writer.WriteString("savedPath", Path.Combine(Files.ReceiveFolder, entry.Name));
+            writer.WriteString("fromPeerId", pending.PeerId.ToString("d"));
+        });
+
+        try
+        {
+            await peer.SendAsync(json, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+        {
+            // The peer left.
+        }
+    }
+
+    private async Task NotifyFileFailedAsync(PendingUpload pending, string reason)
+    {
+        var peer = _peers.Get(pending.PeerId);
+        if (peer is null)
+        {
+            return;
+        }
+
+        var json = Envelope.Create(MessageTypes.FileFailed, writer =>
+        {
+            writer.WriteString("transferId", pending.TransferId.ToString("d"));
+            writer.WriteString("reason", reason);
+        });
+
+        try
+        {
+            await peer.SendAsync(json, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+        {
+            // The peer left.
+        }
+    }
+
+    private static bool TryParseRange(string header, long size, out long start, out long end)
+    {
+        start = 0;
+        end = 0;
+
+        if (string.IsNullOrWhiteSpace(header) || !header.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var value = header["bytes=".Length..].Trim();
+        if (value.Contains(',', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parts = value.Split('-', 2);
+        if (parts.Length != 2 || size <= 0)
+        {
+            return false;
+        }
+
+        if (parts[0].Length == 0)
+        {
+            if (!long.TryParse(parts[1], out var suffix) || suffix <= 0)
+            {
+                return false;
+            }
+
+            start = Math.Max(0, size - suffix);
+            end = size - 1;
+            return true;
+        }
+
+        if (!long.TryParse(parts[0], out start) || start < 0 || start >= size)
+        {
+            return false;
+        }
+
+        end = size - 1;
+        if (parts[1].Length > 0 && (!long.TryParse(parts[1], out end) || end < start))
+        {
+            return false;
+        }
+
+        end = Math.Min(end, size - 1);
+        return true;
+    }
+
+    private static async Task CopyRangeAsync(Stream source, Stream destination, long length, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        while (length > 0)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, length)), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            length -= read;
+        }
+    }
 
     private async Task HandleWebSocketAsync(HttpContext context)
     {

@@ -109,7 +109,7 @@ public sealed class ServerTests
         using var socket = await Ws.ConnectAndHelloAsync(harness);
         await Ws.ExpectAsync(socket, MessageTypes.Welcome);
 
-        await Ws.SendAsync(socket, Envelope.Create(MessageTypes.FileOffer));
+        await Ws.SendAsync(socket, Envelope.Create(MessageTypes.VoiceOffer));
 
         var error = await Ws.ExpectAsync(socket, MessageTypes.Error);
         Assert.Equal(ErrorCodes.NotImplemented, error.GetProperty("payload").GetProperty("code").GetString());

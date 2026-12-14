@@ -3,31 +3,112 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Rigatools"
-                 Width="880" Height="560"
+                 Width="980" Height="740"
+                 MinWidth="400" MinHeight="480"
                  WindowStartupLocation="CenterScreen"
-                 ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
+                 Background="{DynamicResource ApplicationBackgroundBrush}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="0,8,0,24">
+        <WrapPanel HorizontalAlignment="Center">
 
-        <ui:TitleBar Grid.Row="0" Title="Rigatools" />
+            <!-- Server -->
+            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <TextBlock Text="Server" FontSize="20" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#9A9A9A"
+                                 Margin="0,0,8,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="StateText" Text="Stopped" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="AddressText" Text="Not running"
+                               Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <ui:Button x:Name="StartButton" Content="Start server" Appearance="Primary"
+                                   Click="StartServer_Click" Margin="0,0,8,0" />
+                        <ui:Button x:Name="StopButton" Content="Stop" IsEnabled="False"
+                                   Click="StopServer_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="StatusText" Margin="0,12,0,0" FontSize="12"
+                               Opacity="0.8" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
 
-        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-            <TextBlock Text="Rigatools"
-                       FontSize="40"
-                       FontWeight="SemiBold"
-                       HorizontalAlignment="Center" />
-            <TextBlock Text="Desktop foundation. Server and features come next."
-                       Margin="0,8,0,0"
-                       Opacity="0.7"
-                       HorizontalAlignment="Center" />
-            <TextBlock Text="Communication server: not running (port 6767)"
-                       Margin="0,24,0,0"
-                       Opacity="0.5"
-                       HorizontalAlignment="Center" />
-        </StackPanel>
-    </Grid>
+            <!-- Pairing -->
+            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <TextBlock Text="Pairing" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="Token" Margin="0,10,0,4" Opacity="0.7" FontSize="12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
+                                 FontSize="14" VerticalContentAlignment="Center" />
+                        <ui:Button Grid.Column="1" Content="Copy" Margin="8,0,0,0"
+                                   Click="CopyToken_Click" />
+                    </Grid>
+                    <Image x:Name="QrImage" Width="180" Height="180" Margin="0,16,0,0"
+                           HorizontalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                    <TextBlock Text="Scan this in the phone app. Treat it like a password."
+                               Margin="0,12,0,0" FontSize="12" Opacity="0.65"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <!-- Clients -->
+            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <TextBlock Text="Connected clients" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="NoPeersText" Text="No clients yet."
+                               Margin="0,10,0,0" Opacity="0.6" />
+                    <ListView x:Name="PeerList" Margin="0,10,0,0" MaxHeight="220">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,4">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.65"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+
+            <!-- Files -->
+            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <StackPanel>
+                    <TextBlock Text="Files" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="Received files land here." Margin="0,10,0,4"
+                               Opacity="0.7" FontSize="12" />
+                    <TextBlock x:Name="FolderText" TextWrapping="Wrap" Opacity="0.9" />
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <ui:Button Content="Choose folder" Click="ChooseFolder_Click"
+                                   Margin="0,0,8,0" />
+                        <ui:Button Content="Open folder" Click="OpenFolder_Click" />
+                    </StackPanel>
+                    <TextBlock Text="A client with the token can list and fetch these files."
+                               Margin="0,12,0,0" FontSize="12" Opacity="0.65"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+        </WrapPanel>
+    </ScrollViewer>
 </ui:FluentWindow>

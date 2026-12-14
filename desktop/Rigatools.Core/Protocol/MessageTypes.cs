@@ -39,7 +39,7 @@ public static class MessageTypes
 
     /// <summary>Feature types that this skeleton answers with not_implemented.</summary>
     public static bool IsStubbed(string type) => type is
-        FileOffer or FileAccept or FileReject or FileFailed or
+        FileAccept or FileReject or FileFailed or
         VoiceOffer or VoiceAnswer or VoiceIce or VoiceFrame or VoiceEnd or
         ScreenStart or ScreenStop or InputEvent;
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.Http;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -43,6 +44,8 @@ internal sealed class ServerHarness : IAsyncDisposable
             builder.AddProvider(Logs);
         });
 
+        ReceiveFolder = Path.Combine(Path.GetTempPath(), "rigatools-tests", Guid.NewGuid().ToString("n"));
+
         Server = new RigatoolsServer(
             new ServerOptions
             {
@@ -51,6 +54,7 @@ internal sealed class ServerHarness : IAsyncDisposable
                 Token = Token,
                 Version = "test",
                 ServerName = "TEST-HOST",
+                ReceiveFolder = ReceiveFolder,
             },
             _loggerFactory);
     }
@@ -58,9 +62,11 @@ internal sealed class ServerHarness : IAsyncDisposable
     public TestLogs Logs { get; } = new();
     public string Token { get; } = TokenStore.CreateToken();
     public RigatoolsServer Server { get; }
+    public string ReceiveFolder { get; }
 
     public string WebSocketUrl => $"ws://127.0.0.1:{Server.BoundPort}/ws";
     public string HealthUrl => $"http://127.0.0.1:{Server.BoundPort}/health";
+    public string FilesUrl => $"http://127.0.0.1:{Server.BoundPort}/files";
 
     public static async Task<ServerHarness> StartAsync()
     {
@@ -69,10 +75,34 @@ internal sealed class ServerHarness : IAsyncDisposable
         return harness;
     }
 
+    /// <summary>An HTTP client. Without a token it is a caller that should get 401.</summary>
+    public HttpClient CreateHttp(bool withToken = true)
+    {
+        var http = new HttpClient();
+        if (withToken)
+        {
+            http.DefaultRequestHeaders.Add("X-Rigatools-Token", Token);
+        }
+
+        return http;
+    }
+
     public async ValueTask DisposeAsync()
     {
         await Server.DisposeAsync();
         _loggerFactory.Dispose();
+
+        try
+        {
+            if (Directory.Exists(ReceiveFolder))
+            {
+                Directory.Delete(ReceiveFolder, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // The temp folder stays and Windows cleans it later.
+        }
     }
 }
 

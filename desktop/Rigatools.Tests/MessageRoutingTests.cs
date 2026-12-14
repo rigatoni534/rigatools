@@ -34,9 +34,9 @@ public sealed class MessageRoutingTests
             .GetProperty("server")
             .GetProperty("capabilities")
             .EnumerateArray()
-            .Select(element => element.GetString())
+            .Select(element => element.GetString()!)
             .ToArray();
 
-        Assert.Equal(["message"], capabilities);
+        Assert.Equal(["message", "file"], capabilities);
     }
 }

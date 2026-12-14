@@ -93,7 +93,7 @@ var options = new ServerOptions
 {
     Port = cli.Port ?? config.Port ?? ProtocolConstants.DefaultPort,
     BindAddress = cli.BindAddress ?? config.BindAddress,
-    ForceBind = cli.ForceBind ?? config.ForceBind ?? false,
+    ForceBind = cli.ForceBind ?? false,
     Token = cli.Token,
     TokenDirectory = cli.TokenDirectory,
 };
@@ -129,6 +129,7 @@ Console.WriteLine($"Rigatools server {options.Version}");
 Console.WriteLine($"  Listen:    http://{host}:{server.BoundPort} ({bind.Kind})");
 Console.WriteLine($"  WebSocket: ws://{host}:{server.BoundPort}/ws");
 Console.WriteLine($"  Health:    http://{host}:{server.BoundPort}/health");
+Console.WriteLine($"  Files:     {server.ReceiveFolder}");
 if (server.TokenPath is not null)
 {
     Console.WriteLine($"  Token:     {server.TokenPath}");
@@ -139,7 +140,17 @@ if (cli.PrintToken)
     Console.WriteLine($"  Token value: {server.Token}");
 }
 
-if (bind.Warning is not null)
+if (bind.Kind == BindKind.Forced)
+{
+    Console.WriteLine();
+    Console.WriteLine("  ============================================================");
+    Console.WriteLine("  WARNING: PLAIN TEXT LINK");
+    Console.WriteLine($"  {bind.Warning}");
+    Console.WriteLine("  The token is the only protection. Use Tailscale instead.");
+    Console.WriteLine("  ============================================================");
+    Console.WriteLine();
+}
+else if (bind.Warning is not null)
 {
     Console.WriteLine($"  Note: {bind.Warning}");
 }
@@ -185,13 +196,15 @@ static void PrintHelp()
           --port <number>     Port to listen on. Default 6767. 0 picks a free port.
           --bind <address>    IP address to bind. Default: the Tailscale interface, else loopback.
           --force-bind        Allow an address that is not loopback and not Tailscale.
+                              Command line only. Logs a plain-text warning.
           --token <token>     26-character base32 token. Default: the token file.
           --token-dir <dir>   Folder for the token file. Default: %APPDATA%\Rigatools.
           --config <file>     JSON settings file. Default: %APPDATA%\Rigatools\server.json.
           --print-token       Print the token value on start.
           --help              Show this text.
 
-        Config file keys (camelCase): port, bindAddress, forceBind.
+        Config file keys (camelCase): port, bindAddress.
+        A config file cannot enable force-bind. Refusing stays the default.
         """);
 }
 

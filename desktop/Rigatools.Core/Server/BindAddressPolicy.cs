@@ -43,7 +43,7 @@ public static class BindAddressPolicy
 
             var kind = Classify(address, options.ForceBind);
             var warning = kind == BindKind.Forced
-                ? $"Forced bind to {address}. This address is not loopback and not Tailscale."
+                ? $"Forced bind to {address}. PLAIN TEXT: this address is not loopback and not Tailscale. Anyone who can reach it can connect; the token is the only protection."
                 : null;
             return new BindDecision(address, options.Port, kind, null, warning);
         }
