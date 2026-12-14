@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Updates - Rigatools</title>
+    <meta name="description" content="Release notes and build history for Rigatools." />
+    <link rel="stylesheet" href="https://unpkg.com/mdui@2.1.5/mdui.css" />
+    <script src="https://unpkg.com/mdui@2.1.5/mdui.global.js"></script>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&icon_names=new_releases,edit_note,info,cloud_off,rocket_launch,code,brightness_auto&display=block" />
+    <link rel="stylesheet" href="../served/style.css" />
+  </head>
+  <body>
+    <mdui-top-app-bar scroll-behavior="elevate">
+      <span class="msr fill brand-icon" aria-hidden="true">rocket_launch</span>
+      <mdui-top-app-bar-title>Updates</mdui-top-app-bar-title>
+      <div class="nav">
+        <mdui-button variant="text" href="../">Home</mdui-button>
+        <mdui-button variant="text" href="../download/">Download</mdui-button>
+      </div>
+      <mdui-button-icon id="theme-toggle" aria-label="Switch light or dark theme">
+        <span class="msr" id="theme-toggle-icon">brightness_auto</span>
+      </mdui-button-icon>
+      <mdui-button-icon href="https://github.com/rigatoni534/rigatools" target="_blank" rel="noopener" aria-label="Source on GitHub">
+        <span class="msr">code</span>
+      </mdui-button-icon>
+    </mdui-top-app-bar>
+
+    <main>
+      <section>
+        <div class="wrap">
+          <p class="eyebrow">Changelog</p>
+          <h2>What changed, and when.</h2>
+          <p class="lead">
+            Every release comes from this repo. The version number is read from the VERSION file on main,
+            and the builds are made by the release workflow.
+          </p>
+        </div>
+      </section>
+
+      <section style="padding-top: 0;">
+        <div class="wrap">
+          <mdui-card variant="filled" class="panel">
+            <div class="rows" id="updates-list">
+              <div class="row">
+                <span class="msr">info</span>
+                <div><h3>Loading releases</h3><p>Reading the list from GitHub.</p></div>
+              </div>
+            </div>
+          </mdui-card>
+
+          <div class="callout">
+            Draft releases are not published yet. They show here with a draft label, and they stay private
+            until they are published on GitHub.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <p>Rigatools - by rigatoni</p>
+        <div class="foot-links">
+          <mdui-button variant="text" href="../">Home</mdui-button>
+          <mdui-button variant="text" href="../download/">Download</mdui-button>
+          <mdui-button variant="text" href="https://github.com/rigatoni534/rigatools/releases" target="_blank" rel="noopener">All releases</mdui-button>
+        </div>
+      </div>
+    </footer>
+
+    <script src="../served/app.js"></script>
+  </body>
+</html>
