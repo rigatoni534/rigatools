@@ -179,7 +179,9 @@ Direction keys: `C→S` client to server, `S→C` server to client, `both` eithe
 | 22 | `error` | both | A non-fatal or fatal problem. |
 | 23 | `disconnect` | both | Graceful close with a reason. |
 | 24 | `ping` | both | Latency check. |
-| 25 | `pong` | both | Answer to `ping`. |
+| 25 | `pong` | both | Answer to `ping` |
+
+A server build may answer a valid type it does not handle with `error` and code `not_implemented`. The session stays open. The first server skeleton uses this answer for file, voice, screen and input messages.
 
 ### 5.1 `hello` (C→S)
 
@@ -898,6 +900,7 @@ A client that asks for something outside its announced `capabilities` gets `erro
 | `limit_exceeded` | Size, rate or count limit hit. | no |
 | `internal` | Server fault. Details go to the server log, not the client. | no |
 | `timeout` | An operation took too long. | no |
+| `not_implemented` | The type is valid, but this server build does not handle it yet. The session stays open. | no |
 
 WebSocket close codes:
 
