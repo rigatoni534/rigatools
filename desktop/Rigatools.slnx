@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Rigatools.Core/Rigatools.Core.csproj" />
+  <Project Path="Rigatools.Desktop/Rigatools.Desktop.csproj" />
+  <Project Path="Rigatools.ServerHost/Rigatools.ServerHost.csproj" />
+  <Project Path="Rigatools.Tests/Rigatools.Tests.csproj" />
+</Solution>
