@@ -2,6 +2,7 @@ package com.rigatools.remote.net
 
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.rigatools.remote.BuildConfig
 import com.rigatools.remote.protocol.ChatMessage
 import com.rigatools.remote.protocol.FileOffer
@@ -153,6 +154,7 @@ class ProtocolClient(
             fail(Failure.BadAddress)
             return
         }
+        Log.d(TAG, "connect ws://$host:$port")
         socket = http.newWebSocket(request, listener)
     }
 
@@ -163,6 +165,7 @@ class ProtocolClient(
             .put("text", text)
             .put("to", JSONObject.NULL)
         if (!sendEnvelope("message.send", payload, id = id)) return false
+        Log.d(TAG, "message.send written id=$id")
         _state.update { session ->
             session.copy(
                 messages = session.messages + ChatMessage(
@@ -198,7 +201,7 @@ class ProtocolClient(
         setFile(transferId) { it.copy(status = TransferStatus.Downloading, progress = 0f, failure = null) }
         submit {
             try {
-                val target = uniqueFile(downloadsDir, entry.file.name)
+                val target = targetFile(downloadsDir, entry.file.name)
                 downloadsDir.mkdirs()
                 val url = serverUrl("${Protocol.FILES_PATH}/$transferId")
                     ?: throw IOException("Bad file url")
@@ -331,6 +334,7 @@ class ProtocolClient(
     }
 
     fun disconnect() {
+        Log.d(TAG, "disconnect() called")
         closedByClient = true
         cancelHelloTimeout()
         sendEnvelope("disconnect", JSONObject().put("reason", "client_close"))
@@ -341,12 +345,14 @@ class ProtocolClient(
     }
 
     fun close() {
+        Log.d(TAG, "close() called")
         workers.shutdownNow()
         disconnect()
     }
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            Log.d(TAG, "websocket open")
             webSocket.send(Protocol.envelope("hello", Protocol.hello(token, deviceName, BuildConfig.VERSION_NAME)))
             startHelloTimeout()
         }
@@ -356,15 +362,18 @@ class ProtocolClient(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            Log.d(TAG, "onClosing code=$code reason=$reason")
             webSocket.close(CLOSE_NORMAL, null)
             onSocketClosed(code)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            Log.d(TAG, "onClosed code=$code reason=$reason")
             onSocketClosed(code)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            Log.w(TAG, "onFailure closedByClient=$closedByClient ${t.javaClass.name}: ${t.message}", t)
             cancelHelloTimeout()
             if (closedByClient) {
                 _state.update { it.copy(phase = SessionState.Phase.Closed) }
@@ -425,6 +434,7 @@ class ProtocolClient(
 
             "message.received" -> {
                 val incoming = Protocol.parseIncomingMessage(payload) ?: return
+                Log.d(TAG, "message.received id=${incoming.messageId} from=${incoming.fromName}")
                 _state.update { session ->
                     if (session.messages.any { it.id == incoming.messageId }) {
                         session
@@ -447,6 +457,8 @@ class ProtocolClient(
             }
 
             "ack" -> {
+
+                Log.d(TAG, "ack received status=${payload.optString("status")} replyTo=${envelope.optString("replyTo")}")
                 if (payload.optString("status") == "error") {
                     _state.update {
                         it.copy(notice = Notice("ack_error", payload.optString("detail")))
@@ -557,7 +569,7 @@ class ProtocolClient(
         submit {
             try {
                 val url = serverUrl(path) ?: throw IOException("Bad file url")
-                val target = uniqueFile(downloadsDir, offer.name)
+                val target = targetFile(downloadsDir, offer.name)
                 downloadsDir.mkdirs()
                 downloadTo(url, target, offer.size, offer.sha256) { progress ->
                     setTransfer(offer.transferId) { it.copy(progress = progress) }
@@ -768,19 +780,10 @@ class ProtocolClient(
         return parsed.toString()
     }
 
-    private fun uniqueFile(directory: File, rawName: String): File {
+    /** The download target: the same name replaces the old copy instead of adding " (2)". */
+    private fun targetFile(directory: File, rawName: String): File {
         val safe = rawName.substringAfterLast('/').substringAfterLast('\\').trim().ifEmpty { "file" }
-        var candidate = File(directory, safe)
-        if (!candidate.exists()) return candidate
-        val dot = safe.lastIndexOf('.')
-        val base = if (dot > 0) safe.substring(0, dot) else safe
-        val extension = if (dot > 0) safe.substring(dot) else ""
-        var index = 2
-        while (candidate.exists()) {
-            candidate = File(directory, "$base ($index)$extension")
-            index++
-        }
-        return candidate
+        return File(directory, safe)
     }
 
     private fun sendQuiet(type: String, payload: JSONObject, replyTo: String? = null): Boolean {
@@ -899,6 +902,7 @@ class ProtocolClient(
         const val CONNECT_TIMEOUT_SECONDS = 10L
         const val TRANSFER_TIMEOUT_SECONDS = 60L
         const val PING_INTERVAL_SECONDS = 20L
+        const val TAG = "RigatoolsSession"
         const val HELLO_TIMEOUT_MS = 10_000L
         const val BUFFER_BYTES = 64 * 1024
         const val WORKER_THREADS = 3
