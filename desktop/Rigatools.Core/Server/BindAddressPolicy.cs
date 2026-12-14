@@ -100,7 +100,7 @@ public static class BindAddressPolicy
             $"Refusing to bind {address}. Rigatools listens on loopback or the Tailscale interface (100.64.0.0/10) only. Set ForceBind or pass --force-bind to override.");
     }
 
-    private static (IPAddress Address, string Name)? FindTailscale()
+    public static (IPAddress Address, string Name)? FindTailscale()
     {
         var candidates = new List<(IPAddress Address, string Name)>();
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())

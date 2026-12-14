@@ -39,6 +39,7 @@ internal sealed partial class ClientSession
             _server.Registry.Add(peer);
             registered = true;
             _server.NotifyPeersChanged();
+            _server.RecordActivity("session", $"{peer.Name} ({peer.Kind}) connected from {_remote}.");
             await BroadcastPresenceAsync("joined", peer, cancellationToken).ConfigureAwait(false);
             _log.LogInformation("Client {Name} ({Kind}) from {Remote} is ready", peer.Name, peer.Kind, _remote);
             await LoopAsync(cancellationToken).ConfigureAwait(false);
@@ -61,6 +62,7 @@ internal sealed partial class ClientSession
             }
 
             _log.LogInformation("Client {Name} from {Remote} disconnected", peer.Name, _remote);
+            _server.RecordActivity("session", $"{peer.Name} disconnected from {_remote}.");
         }
     }
 
@@ -124,6 +126,7 @@ internal sealed partial class ClientSession
             if (!TokenStore.Matches(_server.ExpectedToken, token))
             {
                 _log.LogWarning("Rejected client {Remote}: wrong token", _remote);
+                _server.RecordActivity("security", $"Rejected a connection from {_remote}: wrong token.");
                 await RejectAsync(ErrorCodes.AuthFailed, "The token was not accepted. Check the token on the desktop.", CloseCodes.AuthFailed, cancellationToken).ConfigureAwait(false);
                 return null;
             }
@@ -324,6 +327,8 @@ internal sealed partial class ClientSession
         }
 
         await SendAsync(MessageTypes.Ack, writer => writer.WriteString("status", "ok"), envelope.Id, cancellationToken).ConfigureAwait(false);
+        var preview = text.Length > 160 ? text[..157] + "..." : text;
+        _server.RecordActivity("prompt", $"{sender.Name}: {preview}");
 
         var sentAt = ProtocolConstants.Timestamp(DateTimeOffset.UtcNow);
         var payload = Envelope.Create(MessageTypes.MessageReceived, writer =>

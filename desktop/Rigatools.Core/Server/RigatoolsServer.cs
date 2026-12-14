@@ -27,6 +27,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger _log;
     private readonly PeerRegistry _peers = new();
+    private readonly ServerActivityLog _activity = new();
     private WebApplication? _app;
     private BindDecision? _bind;
     private int _boundPort;
@@ -69,7 +70,16 @@ public sealed class RigatoolsServer : IAsyncDisposable
 
     public bool IsRunning => _app is not null;
 
+    public string Version => _options.Version;
+
     public FileStore Files { get; }
+
+    /// <summary>The latest in-memory server events. Nothing here is written to disk.</summary>
+    public IReadOnlyList<ServerActivity> RecentActivity => _activity.Snapshot();
+
+    public event EventHandler<FileActivityEventArgs>? FileReceived;
+    public event EventHandler<FileActivityEventArgs>? FileDownloaded;
+    public event EventHandler<ServerErrorEventArgs>? ServerError;
 
     /// <summary>Folder that receives uploads. Can change while the server runs.</summary>
     public string ReceiveFolder
@@ -87,6 +97,14 @@ public sealed class RigatoolsServer : IAsyncDisposable
     internal string ServerVersion => _options.Version;
 
     internal void NotifyPeersChanged() => PeersChanged?.Invoke(this, EventArgs.Empty);
+
+    internal void RecordActivity(string kind, string summary) => _activity.Add(kind, summary);
+
+    internal void ReportError(string message)
+    {
+        _activity.Add("error", message);
+        ServerError?.Invoke(this, new ServerErrorEventArgs(message));
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
@@ -143,6 +161,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
             Files.ReceiveFolder,
             TokenPath ?? "(from options)");
 
+        RecordActivity("server", $"Server started on {decision.Address}:{_boundPort} ({decision.Kind}).");
     }
 
     public async Task StopAsync()
@@ -167,6 +186,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
             await _app.DisposeAsync().ConfigureAwait(false);
             _app = null;
             _log.LogInformation("Server stopped");
+            RecordActivity("server", "Server stopped.");
         }
     }
 
@@ -202,11 +222,13 @@ public sealed class RigatoolsServer : IAsyncDisposable
             return true;
         }
 
+        var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         _log.LogWarning(
             "Rejected {Method} {Path} from {Remote}: wrong or missing token",
             context.Request.Method,
             context.Request.Path,
-            context.Connection.RemoteIpAddress);
+            remote);
+        RecordActivity("security", $"Rejected {context.Request.Method} {context.Request.Path} from {remote}: wrong token.");
         return false;
     }
 
@@ -224,7 +246,9 @@ public sealed class RigatoolsServer : IAsyncDisposable
             return;
         }
 
-        var files = Files.List().Select(entry => new
+        var entries = Files.List();
+        RecordActivity("request", $"{context.Connection.RemoteIpAddress} listed {entries.Count} files.");
+        var files = entries.Select(entry => new
         {
             transferId = entry.TransferId,
             name = entry.Name,
@@ -293,6 +317,10 @@ public sealed class RigatoolsServer : IAsyncDisposable
             sha256 = result.Entry.Sha256,
         }).ConfigureAwait(false);
 
+        var peerName = _peers.Get(pending.PeerId)?.Name;
+        RecordActivity("upload", $"{peerName ?? "A client"} uploaded {result.Entry.Name} ({result.Entry.Size} bytes).");
+        FileReceived?.Invoke(this, new FileActivityEventArgs(result.Entry, peerName));
+
         await NotifyFileReceivedAsync(pending, result.Entry).ConfigureAwait(false);
         await NotifyAckAsync(pending).ConfigureAwait(false);
     }
@@ -341,11 +369,13 @@ public sealed class RigatoolsServer : IAsyncDisposable
             context.Response.ContentLength = length;
             stream.Seek(start, SeekOrigin.Begin);
             await CopyRangeAsync(stream, context.Response.Body, length, context.RequestAborted).ConfigureAwait(false);
+            NotifyDownloaded(entry, context);
             return;
         }
 
         context.Response.ContentLength = entry.Size;
         await stream.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+        NotifyDownloaded(entry, context);
     }
 
     private async Task DeleteFileAsync(HttpContext context, string transferId)
@@ -362,7 +392,15 @@ public sealed class RigatoolsServer : IAsyncDisposable
             return;
         }
 
+        RecordActivity("request", $"{context.Connection.RemoteIpAddress} deleted file {transferId}.");
         context.Response.StatusCode = StatusCodes.Status204NoContent;
+    }
+
+    private void NotifyDownloaded(FileEntry entry, HttpContext context)
+    {
+        var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        RecordActivity("download", $"Downloaded {entry.Name} ({entry.Size} bytes) to {remote}.");
+        FileDownloaded?.Invoke(this, new FileActivityEventArgs(entry));
     }
 
     private async Task NotifyFileReceivedAsync(PendingUpload pending, FileEntry entry)
@@ -494,6 +532,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
         catch (Exception ex)
         {
             _log.LogError(ex, "Session from {Remote} failed", remote);
+            ReportError($"Session from {remote} failed: {ex.Message}");
         }
     }
 
