@@ -81,7 +81,10 @@ public sealed record DashboardState(
 /// </summary>
 public sealed class DashboardHost : IAsyncDisposable
 {
-    public const int Port = 6868;
+    public const int DefaultPort = 6868;
+
+    /// <summary>The port this host is bound to. Normal app hosts use 6868.</summary>
+    public int Port { get; }
     public const int ActivityCapacity = 200;
     private const string CookieName = "rigatools_dashboard";
     private const string TokenHeader = "X-Rigatools-Token";
@@ -102,12 +105,14 @@ public sealed class DashboardHost : IAsyncDisposable
         Func<RigatoolsServer?> server,
         Func<string> token,
         ILoggerFactory loggerFactory,
-        McpControlService? mcp = null)
+        McpControlService? mcp = null,
+        int port = DefaultPort)
     {
         _server = server;
         _token = token;
         _mcp = mcp;
         _log = loggerFactory.CreateLogger("Rigatools.Dashboard");
+        Port = port;
     }
 
     public void RecordAiRun(string provider, string kind, string status, string summary)

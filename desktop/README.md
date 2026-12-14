@@ -56,9 +56,11 @@ Rigatools.exe --screenshot-dashboard <output.png>
 
 Pages: `home`, `fix`, `speed`, `control`, `client`, `settings`. The page screenshots land exactly at the output path. `--screenshot-all` writes `home.png`, `fix.png`, `speed.png`, `control.png`, `client.png` and `settings.png` in the folder.
 
-`--screenshot-dashboard` starts a short-lived dashboard on port 6868, uses a temporary token and a temporary Edge profile, and writes the authenticated 6868 page. Edge must be installed. It does not use the owner's real token.
+`--screenshot-dashboard` starts a short-lived dashboard on port 6868, uses a temporary token and a temporary Edge profile, and writes the authenticated dashboard page. If the app already owns 6868, it uses a free loopback port instead. Edge must be installed. It does not use the owner's real token.
 
 The window is placed offscreen with `ShowActivated=false` and `ShowInTaskbar=false`. No foreground window is taken. The screenshot page uses a fixed placeholder pairing token so a committed PNG never contains a real secret.
+
+Automated checks use these modes or `--hidden`. Normal launch and the tray **Show** action are user actions, not agent checks; the app does not force itself forward for a screenshot.
 
 ## Local dashboard
 
@@ -68,6 +70,17 @@ the Tailscale addresses, token controls, peers, transferred files and the last
 200 activity events. The token becomes an 8-hour HttpOnly session. Without a
 session the shell is visible but peers, files, activity and the token stay
 hidden. The dashboard only binds loopback and the Tailscale interface.
+
+## AI, process and MCP tools
+
+The window has **Fix issue**, **Speed up**, **Control computer**, **Client** and **Settings** tabs.
+
+- **Fix issue** runs a diagnosis turn, keeps the reply transcript, and only enables **Confirm changes** after a diagnosis. The confirmation starts a separate change turn and records it on the dashboard. Freebuff 0.2.39 has no plan or read-only switch: the diagnosis prompt asks the provider not to edit or run changes, but Rigatools cannot enforce that inside the Freebuff TUI. Treat diagnosis as advisory.
+- **Speed up** lists processes by CPU and memory. Actions only run on a selected row: Efficiency mode, optional Below Normal or Idle priority, and Close. Protected processes are refused. A successful action can be undone in the same session, and the measured before/after state is shown.
+- **Control computer** shows the token-gated MCP endpoint at `http://127.0.0.1:6868/mcp`. Requests without the Rigatools token get 401. `run_command` is off by default and is absent from the tool list while off. Tools include window/process listing, file and folder reads, mouse, keyboard and screenshot.
+- **Client** connects to an MCP server over stdio. No server is bundled; enter a command for one on this PC. The connect button does not run an empty field.
+- The desktop client page is a placeholder for voice and screen sharing; it shows "not built yet" instead of pretending to work.
+- **Settings** detects Freebuff and Claude Code, takes a custom Freebuff path, sets the provider working directory, and controls the MCP server and command switches. Freebuff is the default. Claude Code is built but marked unavailable/unverified on this machine because its paid CLI access is not active.
 
 ## The window
 
@@ -156,5 +169,5 @@ The suite has 56 tests. It covers the handshake, the token, bad envelopes, unkno
 ## What goes here next
 
 1. Voice relay, screen frames and input events (the `not_implemented` stubs).
-2. The three actions: fix issue, speed up, control computer.
-3. The MCP endpoint.
+2. Sign in the Freebuff CLI, then exercise the Fix issue turns end to end.
+3. Add a bundled MCP server for the Client tab, and voice/screen for the desktop client.

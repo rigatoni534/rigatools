@@ -1298,11 +1298,18 @@ public partial class MainWindow : FluentWindow
 
     private async void McpConnect_Click(object sender, RoutedEventArgs e)
     {
+        var command = McpCommandBox.Text.Trim();
+        if (command.Length == 0)
+        {
+            McpClientStatusText.Text = "Enter an MCP server command first. No server is bundled.";
+            return;
+        }
+
         McpConnectButton.IsEnabled = false;
         McpClientStatusText.Text = "Starting the MCP server command…";
         try
         {
-            await _mcpClient.ConnectAsync(McpCommandBox.Text.Trim());
+            await _mcpClient.ConnectAsync(command);
             McpToolCombo.ItemsSource = _mcpClient.Tools.Select(tool => tool.Name).ToList();
             McpClientStatusText.Text = $"Connected. {_mcpClient.Tools.Count} tools available.";
         }

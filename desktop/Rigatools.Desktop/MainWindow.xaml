@@ -176,7 +176,11 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Describe the issue" FontSize="18" FontWeight="SemiBold" />
+                    <StackPanel>
+                        <TextBlock Text="Describe the issue" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Text="Diagnosis asks the provider not to edit files or run changes. Freebuff has no plan or read-only mode, so this is advisory, not a sandbox. Confirm changes starts a separate turn."
+                                   Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
+                    </StackPanel>
                     <TextBox x:Name="FixIssueBox" Grid.Row="1" Margin="0,8,0,10" Height="62"
                              AcceptsReturn="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto"
@@ -297,7 +301,9 @@
                                        TextWrapping="Wrap" FontSize="12" Opacity="0.75" Margin="0,6,0,0" />
                             <TextBlock Text="Server command" Margin="0,10,0,4" FontSize="12" Opacity="0.7" />
                             <TextBox x:Name="McpCommandBox" FontFamily="Consolas"
-                                     Text="npx -y @modelcontextprotocol/server-everything" />
+                                     ToolTip="For example: node C:\Tools\my-mcp-server.js" />
+                            <TextBlock Text="No MCP server is bundled. Enter the command for a server on this PC. Connect reports an empty command instead of starting one."
+                                       Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                 <ui:Button x:Name="McpConnectButton" Content="Connect"
                                            Click="McpConnect_Click" Margin="0,0,8,0" />
@@ -409,6 +415,8 @@
                                 </StackPanel>
                                 <TextBlock Text="The CLI is a separate install from the desktop app. It needs one sign-in in a terminal; Rigatools cannot ask Freebuff for the account password."
                                            Margin="0,8,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
+                                <TextBlock Text="Freebuff 0.2.39 has no plan/read-only switch. A diagnosis prompt asks it not to edit, but the app cannot enforce that inside the provider. Only the separate change turn is gated by the Confirm changes button."
+                                           Margin="0,4,0,0" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                         <TextBlock Text="Working directory" Margin="0,18,0,4" FontWeight="SemiBold" />

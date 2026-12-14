@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -37,7 +39,7 @@ public static class ScreenshotService
 
         if (dashboardIndex >= 0)
         {
-            var output = ValueAfter(args, dashboardIndex);
+            var output = PositionalsAfter(args, dashboardIndex).FirstOrDefault();
             if (string.IsNullOrWhiteSpace(output))
             {
                 Console.Error.WriteLine("--screenshot-dashboard needs an output PNG path.");
@@ -81,7 +83,7 @@ public static class ScreenshotService
 
             if (allIndex >= 0)
             {
-                var folder = ValueAfter(args, allIndex);
+                var folder = PositionalsAfter(args, allIndex).FirstOrDefault();
                 if (string.IsNullOrWhiteSpace(folder))
                 {
                     Console.Error.WriteLine("--screenshot-all needs an output folder.");
@@ -99,8 +101,9 @@ public static class ScreenshotService
                 return 0;
             }
 
-            var pageName = ValueAfter(args, pageIndex);
-            var outputPath = args.Length > pageIndex + 2 ? args[pageIndex + 2] : null;
+            var positionals = PositionalsAfter(args, pageIndex);
+            var pageName = positionals.ElementAtOrDefault(0);
+            var outputPath = positionals.ElementAtOrDefault(1);
             if (string.IsNullOrWhiteSpace(pageName) || string.IsNullOrWhiteSpace(outputPath))
             {
                 Console.Error.WriteLine("--screenshot needs a page and an output PNG path.");
@@ -154,11 +157,21 @@ public static class ScreenshotService
         var token = TokenStore.CreateToken();
         using var loggerFactory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Warning));
         var mcp = new Ai.McpControlService(loggerFactory);
-        var dashboard = new DashboardHost(() => null, () => token, loggerFactory, mcp);
+        var port = FindDashboardPort();
+        var dashboard = new DashboardHost(() => null, () => token, loggerFactory, mcp, port);
         var profile = Path.Combine(Path.GetTempPath(), "rigatools-dashboard-" + Guid.NewGuid().ToString("N"));
         try
         {
-            dashboard.StartAsync().GetAwaiter().GetResult();
+            try
+            {
+                dashboard.StartAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or SocketException)
+            {
+                Console.Error.WriteLine($"The temporary dashboard could not start: {ex.Message}");
+                return 3;
+            }
+
             // The dashboard state and script get one short interval to settle.
             Thread.Sleep(1200);
 
@@ -170,7 +183,7 @@ public static class ScreenshotService
             }
 
             Directory.CreateDirectory(profile);
-            var url = $"http://127.0.0.1:6868/?token={Uri.EscapeDataString(token)}";
+            var url = $"http://127.0.0.1:{port}/?token={Uri.EscapeDataString(token)}";
             var psi = new ProcessStartInfo
             {
                 FileName = edge,
@@ -254,6 +267,65 @@ public static class ScreenshotService
 
     private static string? ValueAfter(string[] args, int index) =>
         index + 1 < args.Length ? args[index + 1] : null;
+
+    /// <summary>Values after a command, skipping named options and their values.</summary>
+    private static List<string> PositionalsAfter(string[] args, int index)
+    {
+        var result = new List<string>();
+        for (var cursor = index + 1; cursor < args.Length; cursor++)
+        {
+            var value = args[cursor];
+            if (value.Equals("--width", StringComparison.OrdinalIgnoreCase) ||
+                value.Equals("--theme", StringComparison.OrdinalIgnoreCase))
+            {
+                cursor++;
+                continue;
+            }
+
+            if (value.StartsWith("--", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            result.Add(value);
+        }
+
+        return result;
+    }
+
+    /// <summary>Use 6868 when it is free, otherwise a free loopback port for the fixture.</summary>
+    private static int FindDashboardPort()
+    {
+        if (IsPortFree(DashboardHost.DefaultPort))
+        {
+            return DashboardHost.DefaultPort;
+        }
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static bool IsPortFree(int port)
+    {
+        TcpListener? listener = null;
+        try
+        {
+            listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+        finally
+        {
+            listener?.Stop();
+        }
+    }
 
     private static int ParseWidth(string? value) =>
         int.TryParse(value, out var width) ? Math.Clamp(width, 600, 2400) : 1120;
