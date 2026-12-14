@@ -216,7 +216,8 @@
         "busy",
         "limit_exceeded",
         "internal",
-        "timeout"
+        "timeout",
+        "not_implemented"
       ]
     },
     "helloPayload": {
