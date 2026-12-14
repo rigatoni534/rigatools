@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rigatools</title>
+    <meta name="description" content="Rigatools connects your Windows PC to Freebuff Desktop or Claude Code and to your phone over a private link on port 6767." />
+    <meta name="theme-color" content="#fef7ff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)" />
+
+    <link rel="stylesheet" href="https://unpkg.com/mdui@2.1.5/mdui.css" />
+    <script src="https://unpkg.com/mdui@2.1.5/mdui.global.js"></script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&icon_names=download,new_releases,rocket_launch,tune,smartphone,memory,security,speed,terminal,code,arrow_forward,brightness_auto,dark_mode,light_mode,info,cloud_off,sync,phonelink&display=block" />
+
+    <link rel="stylesheet" href="served/style.css" />
+  </head>
+  <body>
+    <mdui-top-app-bar scroll-behavior="elevate">
+      <span class="msr fill brand-icon" aria-hidden="true">rocket_launch</span>
+      <mdui-top-app-bar-title>Rigatools</mdui-top-app-bar-title>
+      <div class="nav">
+        <mdui-button variant="text" href="updates/">Updates</mdui-button>
+        <mdui-button variant="text" href="download/">Download</mdui-button>
+      </div>
+      <mdui-tooltip content="Switch light / dark">
+        <mdui-button-icon id="theme-toggle" aria-label="Switch light or dark theme">
+          <span class="msr" id="theme-toggle-icon">brightness_auto</span>
+        </mdui-button-icon>
+      </mdui-tooltip>
+      <mdui-tooltip content="Source on GitHub">
+        <mdui-button-icon href="https://github.com/rigatoni534/rigatools" target="_blank" rel="noopener" aria-label="Source on GitHub">
+          <span class="msr">code</span>
+        </mdui-button-icon>
+      </mdui-tooltip>
+    </mdui-top-app-bar>
+
+    <main>
+      <div class="wrap">
+        <div class="hero">
+          <div>
+            <p class="eyebrow">Windows suite &middot; Android remote</p>
+            <h1>A PC that talks to your <em>phone</em>, on your own network.</h1>
+            <p class="lead">
+              Rigatools connects to Freebuff Desktop or Claude Code, gives you the boring fixes in one
+              click, and lets your phone reach the PC over a private link. Files, messages, screen and
+              control, all on port 6767.
+            </p>
+            <div class="hero-actions">
+              <mdui-button variant="filled" href="download/">
+                <span slot="icon" class="msr">download</span>
+                Download Rigatools
+              </mdui-button>
+              <mdui-button variant="tonal" href="updates/">
+                <span slot="icon" class="msr">new_releases</span>
+                What changed
+              </mdui-button>
+            </div>
+            <div class="pills">
+              <span class="pill"><span class="msr">memory</span>Fluent on Windows</span>
+              <span class="pill"><span class="msr">smartphone</span>Material 3 Expressive</span>
+              <span class="pill"><span class="msr">security</span>Tailnet only</span>
+              <span class="pill"><span class="msr">sync</span><span id="latest-release">checking releases</span></span>
+            </div>
+          </div>
+
+          <mdui-card variant="elevated" style="padding: 24px; border-radius: 28px;">
+            <p class="eyebrow" style="margin-bottom: 16px;">Three buttons</p>
+            <div class="rows">
+              <div class="row">
+                <span class="msr">terminal</span>
+                <div>
+                  <h3>Fix issue</h3>
+                  <p>Describe what broke and the agent reads the machine and works on it.</p>
+                </div>
+              </div>
+              <div class="row">
+                <span class="msr">speed</span>
+                <div>
+                  <h3>Speed up computer</h3>
+                  <p>Finds the apps eating resources and moves them to efficiency mode.</p>
+                </div>
+              </div>
+              <div class="row">
+                <span class="msr">phonelink</span>
+                <div>
+                  <h3>Control computer</h3>
+                  <p>Your phone drives the PC over MCP, inside your tailnet.</p>
+                </div>
+              </div>
+            </div>
+          </mdui-card>
+        </div>
+      </div>
+
+      <section>
+        <div class="wrap">
+          <p class="eyebrow">Three parts</p>
+          <h2>One repo, three folders.</h2>
+          <p class="lead">The desktop app, the phone app and the protocol they speak live apart so they can ship apart.</p>
+          <div class="grid" style="margin-top: 28px;">
+            <mdui-card variant="filled" class="tile" href="download/">
+              <div class="tile-icon"><span class="msr">memory</span></div>
+              <h3>Windows app</h3>
+              <p>The suite itself, built with WPF and WPF-UI for Fluent 2. One window, three actions, one server.</p>
+            </mdui-card>
+            <mdui-card variant="filled" class="tile tertiary" href="download/">
+              <div class="tile-icon"><span class="msr">smartphone</span></div>
+              <h3>Android app</h3>
+              <p>A remote in Material 3 Expressive, using Google's Compose libraries. It talks to the PC, not the cloud.</p>
+            </mdui-card>
+            <mdui-card variant="filled" class="tile" href="updates/">
+              <div class="tile-icon"><span class="msr">tune</span></div>
+              <h3>The protocol</h3>
+              <p>Versioned JSON messages on port 6767. A token on the first message, and a bind address you control.</p>
+            </mdui-card>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="wrap">
+          <mdui-card variant="filled" class="panel">
+            <p class="eyebrow" style="margin: 0;">Security first</p>
+            <h2 style="font-size: 1.75rem;">It only listens where you tell it to.</h2>
+            <p class="lead" style="margin: 0;">
+              The server binds to your tailscale address by default, wants the token before it answers, and
+              refuses to start on a public address unless you force it. Nothing is port-forwarded.
+            </p>
+            <div class="hero-actions" style="margin-top: 4px;">
+              <mdui-button variant="outlined" href="https://github.com/rigatoni534/rigatools/blob/main/README.md" target="_blank" rel="noopener">
+                <span slot="icon" class="msr">security</span>
+                Read the rules
+              </mdui-button>
+            </div>
+          </mdui-card>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <p>Rigatools &middot; by rigatoni</p>
+        <div class="foot-links">
+          <mdui-button variant="text" href="updates/">Updates</mdui-button>
+          <mdui-button variant="text" href="download/">Download</mdui-button>
+          <mdui-button variant="text" href="https://github.com/rigatoni534/rigatools" target="_blank" rel="noopener">GitHub</mdui-button>
+        </div>
+      </div>
+    </footer>
+
+    <script src="served/app.js"></script>
+  </body>
+</html>

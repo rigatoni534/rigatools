@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en" class="mdui-theme-auto">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Download - Rigatools</title>
+    <meta name="description" content="Download the Rigatools suite for Windows and the remote app for Android." />
+    <link rel="stylesheet" href="https://unpkg.com/mdui@2.1.5/mdui.css" />
+    <script src="https://unpkg.com/mdui@2.1.5/mdui.global.js"></script>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400..800&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&icon_names=download,memory,smartphone,rocket_launch,code,brightness_auto,security,info&display=block" />
+    <link rel="stylesheet" href="../served/style.css" />
+  </head>
+  <body>
+    <mdui-top-app-bar scroll-behavior="elevate">
+      <span class="msr fill brand-icon" aria-hidden="true">rocket_launch</span>
+      <mdui-top-app-bar-title>Download</mdui-top-app-bar-title>
+      <div class="nav">
+        <mdui-button variant="text" href="../">Home</mdui-button>
+        <mdui-button variant="text" href="../updates/">Updates</mdui-button>
+      </div>
+      <mdui-button-icon id="theme-toggle" aria-label="Switch light or dark theme">
+        <span class="msr" id="theme-toggle-icon">brightness_auto</span>
+      </mdui-button-icon>
+      <mdui-button-icon href="https://github.com/rigatoni534/rigatools" target="_blank" rel="noopener" aria-label="Source on GitHub">
+        <span class="msr">code</span>
+      </mdui-button-icon>
+    </mdui-top-app-bar>
+
+    <main>
+      <section>
+        <div class="wrap">
+          <p class="eyebrow">Get it</p>
+          <h2>Two builds, one release.</h2>
+          <p class="lead">
+            Both files come from the same release. The PC app runs the server on port 6767, and the phone app
+            connects to it. Nothing goes through a cloud.
+          </p>
+          <p class="empty" id="dl-note" style="margin-top: 12px;">Looking for the latest build.</p>
+
+          <div class="downloads" style="margin-top: 28px;">
+            <mdui-card variant="filled" class="download">
+              <div class="tile-icon"><span class="msr">memory</span></div>
+              <h3>Windows</h3>
+              <p>Self-contained build for 64-bit Windows. Unzip it and run <code>Rigatools.exe</code>.</p>
+              <mdui-button id="dl-windows" variant="filled" href="https://github.com/rigatoni534/rigatools/releases/latest" target="_blank" rel="noopener">
+                <span slot="icon" class="msr">download</span>
+                Download .zip
+              </mdui-button>
+            </mdui-card>
+
+            <mdui-card variant="filled" class="download">
+              <div class="tile-icon"><span class="msr">smartphone</span></div>
+              <h3>Android</h3>
+              <p>The remote app. Install the apk, then point it at your PC's tailscale address.</p>
+              <mdui-button id="dl-android" variant="filled" href="https://github.com/rigatoni534/rigatools/releases/latest" target="_blank" rel="noopener">
+                <span slot="icon" class="msr">download</span>
+                Download .apk
+              </mdui-button>
+            </mdui-card>
+          </div>
+
+          <div class="callout">
+            <strong>Android will warn you.</strong> The apk is signed with a debug key, so Play Protect asks before you
+            install it. That is expected until the build gets a real signing key.
+          </div>
+        </div>
+      </section>
+
+      <section style="padding-top: 0;">
+        <div class="wrap">
+          <p class="eyebrow">From source</p>
+          <h2>Build it yourself.</h2>
+          <div class="rows" style="margin-top: 20px;">
+            <div class="row">
+              <span class="msr">memory</span>
+              <div>
+                <h3>Windows app</h3>
+                <p><code>dotnet publish desktop/Rigatools.Desktop/Rigatools.Desktop.csproj -c Release -r win-x64 --self-contained true</code></p>
+              </div>
+            </div>
+            <div class="row">
+              <span class="msr">smartphone</span>
+              <div>
+                <h3>Android app</h3>
+                <p><code>cd android &amp;&amp; ./gradlew :app:assembleDebug</code></p>
+              </div>
+            </div>
+            <div class="row">
+              <span class="msr">security</span>
+              <div>
+                <h3>Before you run it</h3>
+                <p>The server listens on your tailscale address only, and wants the token on the first message.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap foot">
+        <p>Rigatools - by rigatoni</p>
+        <div class="foot-links">
+          <mdui-button variant="text" href="../">Home</mdui-button>
+          <mdui-button variant="text" href="../updates/">Updates</mdui-button>
+          <mdui-button variant="text" href="https://github.com/rigatoni534/rigatools" target="_blank" rel="noopener">GitHub</mdui-button>
+        </div>
+      </div>
+    </footer>
+
+    <script src="../served/app.js"></script>
+  </body>
+</html>
