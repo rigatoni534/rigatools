@@ -3,14 +3,34 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Rigatools"
+                 Icon="Assets/rigatools.ico"
                  Width="980" Height="740"
                  MinWidth="400" MinHeight="480"
                  WindowStartupLocation="CenterScreen"
                  Background="{DynamicResource ApplicationBackgroundBrush}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                  HorizontalScrollBarVisibility="Disabled"
-                  Padding="0,8,0,24">
-        <WrapPanel HorizontalAlignment="Center">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Rigatools" ShowMinimize="True"
+                     ShowMaximize="True" ShowClose="True">
+            <ui:TitleBar.Header>
+                <StackPanel Orientation="Horizontal">
+                    <Image Source="Assets/rigatools-badge.png" Width="28" Height="28"
+                           VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Rigatools" FontSize="16" FontWeight="SemiBold"
+                               Margin="10,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </ui:TitleBar.Header>
+        </ui:TitleBar>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0,8,0,24">
+            <WrapPanel HorizontalAlignment="Center">
 
             <!-- Server -->
             <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
@@ -105,6 +125,7 @@
                 </StackPanel>
             </Border>
 
-        </WrapPanel>
-    </ScrollViewer>
+            </WrapPanel>
+        </ScrollViewer>
+    </Grid>
 </ui:FluentWindow>

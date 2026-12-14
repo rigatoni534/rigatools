@@ -6,6 +6,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\rigatools.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Rigatools</AssemblyName>
     <RootNamespace>Rigatools.Desktop</RootNamespace>
@@ -20,6 +21,11 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Rigatools.Core\Rigatools.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\rigatools.ico" />
+    <Resource Include="Assets\rigatools-badge.png" />
   </ItemGroup>
 
 </Project>
