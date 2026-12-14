@@ -19,17 +19,24 @@ import androidx.compose.ui.unit.dp
 import com.rigatools.remote.BuildConfig
 import com.rigatools.remote.R
 import com.rigatools.remote.data.ThemeMode
+import com.rigatools.remote.update.UpdateFailure
+import com.rigatools.remote.update.UpdateStatus
+import com.rigatools.remote.update.UpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     themeMode: ThemeMode,
     hasSavedToken: Boolean,
+    update: UpdateUiState,
     onThemeChange: (ThemeMode) -> Unit,
     onForgetToken: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onShowUpdate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState()
+    val installedVersion = BuildConfig.VERSION_NAME
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -61,6 +68,31 @@ fun SettingsSheet(
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             Text(
+                text = stringResource(R.string.settings_updates),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = updateSummary(update, installedVersion),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row {
+                TextButton(
+                    onClick = onCheckForUpdates,
+                    enabled = update.status != UpdateStatus.Checking,
+                ) {
+                    Text(stringResource(R.string.action_check))
+                }
+                if (update.release != null) {
+                    TextButton(onClick = onShowUpdate) {
+                        Text(stringResource(R.string.action_show_update))
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            Text(
                 text = stringResource(R.string.settings_security),
                 style = MaterialTheme.typography.titleSmall,
             )
@@ -82,10 +114,30 @@ fun SettingsSheet(
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                text = stringResource(R.string.settings_about_detail, BuildConfig.VERSION_NAME),
+                text = stringResource(R.string.settings_about_detail, installedVersion),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun updateSummary(update: UpdateUiState, installedVersion: String): String {
+    val version = update.release?.version.orEmpty()
+    return when (update.status) {
+        UpdateStatus.Checking -> stringResource(R.string.settings_updates_checking)
+        UpdateStatus.UpToDate -> if (update.failure == UpdateFailure.NoRelease) {
+            stringResource(R.string.update_failure_no_release)
+        } else {
+            stringResource(R.string.settings_updates_current, installedVersion)
+        }
+        UpdateStatus.Available -> stringResource(R.string.settings_updates_available, version)
+        UpdateStatus.Downloading -> stringResource(R.string.settings_updates_downloading, version)
+        UpdateStatus.ReadyToInstall -> stringResource(R.string.settings_updates_ready, version)
+        UpdateStatus.Failed -> update.failure?.let { updateFailureText(it) }
+            ?: stringResource(R.string.settings_updates_idle, installedVersion)
+
+        UpdateStatus.Idle -> stringResource(R.string.settings_updates_idle, installedVersion)
     }
 }

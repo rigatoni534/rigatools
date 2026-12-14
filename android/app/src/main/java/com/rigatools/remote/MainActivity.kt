@@ -13,18 +13,21 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rigatools.remote.data.ThemeMode
 import com.rigatools.remote.ui.ConnectScreen
 import com.rigatools.remote.ui.SessionScreen
 import com.rigatools.remote.ui.SettingsSheet
+import com.rigatools.remote.ui.UpdateDialog
 import com.rigatools.remote.ui.noticeText
+import com.rigatools.remote.update.UpdateStatus
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +43,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
     val state by viewModel.ui.collectAsState()
+    val update by viewModel.updateState.collectAsState()
+    val context = LocalContext.current
     val darkTheme = when (state.themeMode) {
         ThemeMode.Auto -> isSystemInDarkTheme()
         ThemeMode.Light -> false
@@ -49,6 +54,13 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val notice = state.notice
     val noticeMessage = if (notice != null) noticeText(notice) else null
+    val showUpdateDialog = update.promptVisible && update.release != null
+
+    LaunchedEffect(update.status, update.downloadedPath) {
+        if (update.status == UpdateStatus.ReadyToInstall && update.downloadedPath != null) {
+            viewModel.installUpdate(context)
+        }
+    }
 
     MaterialExpressiveTheme(
         colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme(),
@@ -86,9 +98,22 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
             SettingsSheet(
                 themeMode = state.themeMode,
                 hasSavedToken = state.hasSavedToken,
+                update = update,
                 onThemeChange = viewModel::setTheme,
                 onForgetToken = viewModel::forgetToken,
+                onCheckForUpdates = viewModel::checkForUpdates,
+                onShowUpdate = viewModel::showUpdatePrompt,
                 onDismiss = { showSettings = false },
+            )
+        }
+
+        if (showUpdateDialog) {
+            UpdateDialog(
+                state = update,
+                onUpdate = viewModel::downloadUpdate,
+                onInstall = { viewModel.installUpdate(context) },
+                onOpenInstallSettings = { viewModel.openInstallSettings(context) },
+                onDismiss = viewModel::dismissUpdate,
             )
         }
     }

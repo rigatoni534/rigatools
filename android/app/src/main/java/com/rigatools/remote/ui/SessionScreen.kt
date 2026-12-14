@@ -57,7 +57,7 @@ fun SessionScreen(
 ) {
     val welcome = state.welcome ?: return
     val listState = rememberLazyListState()
-    val context = LocalContext.current
+    val savedToTemplate = stringResource(R.string.notice_saved_to)
     val announcedDownloads = remember { mutableSetOf<String>() }
     var draft by rememberSaveable { mutableStateOf("") }
 
@@ -75,9 +75,7 @@ fun SessionScreen(
             .filter { it.status == TransferStatus.Saved && it.savedPath != null }
             .forEach { transfer ->
                 if (announcedDownloads.add(transfer.offer.transferId)) {
-                    snackbarHostState.showSnackbar(
-                        context.getString(R.string.notice_saved_to, transfer.savedPath),
-                    )
+                    snackbarHostState.showSnackbar(savedToTemplate.format(transfer.savedPath))
                 }
             }
     }
