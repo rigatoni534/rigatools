@@ -136,7 +136,7 @@ fun ConnectScreen(
 
             if (state.hasSavedToken) {
                 Text(
-                    text = stringResource(R.string.settings_token_saved),
+                    text = stringResource(R.string.token_saved_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

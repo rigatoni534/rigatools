@@ -78,3 +78,16 @@ data class Notice(
     val code: String,
     val message: String,
 )
+
+/**
+ * One row from `GET /files`. `direction` is `upload` when a client sent the file to
+ * the PC, and `download` when the PC offers it for download.
+ */
+data class RemoteFile(
+    val transferId: String,
+    val name: String,
+    val size: Long,
+    val sha256: String?,
+    val createdAt: String,
+    val direction: String,
+)

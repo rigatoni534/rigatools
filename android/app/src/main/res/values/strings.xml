@@ -9,6 +9,7 @@
     <string name="field_host_hint">100.101.102.103</string>
     <string name="field_port">Port</string>
     <string name="field_token">Pairing token</string>
+    <string name="token_saved_hint">A saved token will be used. Type another token to replace it.</string>
     <string name="action_connect">Connect</string>
     <string name="action_connecting">Connecting…</string>
     <string name="action_show">Show</string>
@@ -18,12 +19,16 @@
     <string name="action_send">Send message</string>
     <string name="action_download">Download</string>
     <string name="action_retry">Retry</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_upload">Upload</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
     <string name="error_title">Could not connect</string>
     <string name="error_missing_host">Enter the host address of the PC.</string>
     <string name="error_bad_port">Enter a port between 1 and 65535.</string>
     <string name="error_missing_token">Enter the pairing token.</string>
     <string name="error_token_shape">A token has 26 characters: lowercase a to z and digits 2 to 7.</string>
-    <string name="error_wrong_token">The PC refused the token. Check the token on the desktop app.</string>
+    <string name="error_wrong_token">The PC refused the token. Check the token on the desktop app, or forget it in Settings and type a new one.</string>
     <string name="error_refused">The PC refused the connection. Check the address, the port, and that Tailscale is on.</string>
     <string name="error_timeout">The PC did not answer in time. Check that the desktop app is running.</string>
     <string name="error_host_not_found">That host address is not known. Check it for typos.</string>
@@ -43,11 +48,22 @@
     <string name="section_peers">Peers</string>
     <string name="peers_empty">No other peers are connected.</string>
     <string name="peer_detail">%1$s · %2$s</string>
-    <string name="section_files">Files from the PC</string>
-    <string name="files_empty">The PC has not offered any files.</string>
+    <string name="section_files">Files</string>
+    <string name="files_empty">The PC has no files for this session.</string>
+    <string name="file_meta">%1$s · %2$s</string>
+    <string name="file_direction_download">Offered by the PC</string>
+    <string name="file_direction_upload">Sent to the PC</string>
+    <string name="file_starting">Starting…</string>
+    <string name="file_waiting_pc">Waiting for the PC to accept…</string>
     <string name="file_downloading">Downloading… %1$d%%</string>
+    <string name="file_uploading">Uploading… %1$d%%</string>
+    <string name="file_confirming">Sent. Waiting for the PC to confirm.</string>
     <string name="file_saved">Saved to %1$s</string>
-    <string name="file_failed">Download failed: %1$s</string>
+    <string name="file_saved_on_pc">Saved on the PC: %1$s</string>
+    <string name="file_saved_on_pc_unknown">Saved on the PC.</string>
+    <string name="section_transfers">Recent transfers</string>
+    <string name="delete_title">Delete file?</string>
+    <string name="delete_message">Delete %1$s from the PC? This cannot be undone.</string>
     <string name="section_not_yet">On the PC only, for now</string>
     <string name="feature_voice">Voice call</string>
     <string name="feature_screen">Screen share</string>
@@ -58,6 +74,25 @@
     <string name="messages_empty">No messages yet.</string>
     <string name="message_hint">Message</string>
     <string name="message_you">You</string>
+
+    <!-- Transfer errors -->
+    <string name="error_http_401">The PC rejected the token for the file transfer (401). Connect again.</string>
+    <string name="error_http_403">The PC does not allow that file operation (403).</string>
+    <string name="error_http_404">The file is gone on the PC (404).</string>
+    <string name="error_http_416">The PC refused that byte range (416).</string>
+    <string name="error_http_other">The PC answered with code %1$d.</string>
+    <string name="error_transfer_network">The file transfer could not reach the PC.</string>
+    <string name="error_hash_mismatch">The SHA-256 did not match. The file was not kept.</string>
+    <string name="error_size_mismatch">The size did not match. The file was not kept.</string>
+    <string name="error_transfer_timeout">The transfer timed out.</string>
+    <string name="error_token_invalid">The PC says the token is not valid for files.</string>
+    <string name="error_too_large">That file is larger than the PC allows.</string>
+    <string name="error_transfer_busy">The PC is busy with another transfer.</string>
+    <string name="error_no_space">The PC has no space for that file.</string>
+    <string name="error_unsupported_name">The PC does not accept that file name.</string>
+    <string name="error_declined">The PC declined the file.</string>
+    <string name="error_cancelled">The transfer was cancelled.</string>
+    <string name="error_io">The file transfer failed on this phone.</string>
 
     <!-- Settings sheet -->
     <string name="settings_title">Settings</string>
@@ -108,4 +143,7 @@
     <string name="notice_disconnected">The PC ended the session: %1$s</string>
     <string name="notice_generic">The PC reported a problem.</string>
     <string name="notice_saved_to">Saved to %1$s</string>
+    <string name="notice_file_deleted">Deleted from the PC: %1$s</string>
+    <string name="notice_delete_failed">Could not delete: %1$s</string>
+    <string name="notice_upload_unreadable">The app could not read that file.</string>
 </resources>

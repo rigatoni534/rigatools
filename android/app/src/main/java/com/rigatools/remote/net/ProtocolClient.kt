@@ -7,26 +7,36 @@ import com.rigatools.remote.protocol.ChatMessage
 import com.rigatools.remote.protocol.FileOffer
 import com.rigatools.remote.protocol.Notice
 import com.rigatools.remote.protocol.Protocol
+import com.rigatools.remote.protocol.RemoteFile
 import com.rigatools.remote.protocol.Welcome
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /** Why a connection did not reach the ready state, or why it ended. */
@@ -47,8 +57,9 @@ sealed interface Failure {
     data class Server(val detail: String) : Failure
 }
 
-enum class TransferStatus { Offered, Downloading, Saved, Failed }
+enum class TransferStatus { Offered, Downloading, Uploading, Confirming, Saved, Failed }
 
+/** A file the PC offered over the WebSocket, with its live transfer state. */
 data class TransferState(
     val offer: FileOffer,
     val offerId: String,
@@ -58,12 +69,36 @@ data class TransferState(
     val progress: Float = 0f,
 )
 
+/** A file this phone sends to the PC through `file.offer` then `PUT`. */
+data class UploadState(
+    val transferId: String,
+    val name: String,
+    val size: Long,
+    val status: TransferStatus = TransferStatus.Offered,
+    val progress: Float = 0f,
+    val savedPath: String? = null,
+    val failure: String? = null,
+)
+
+/** One row of `GET /files`, with the state of a download started from it. */
+data class FileEntry(
+    val file: RemoteFile,
+    val status: TransferStatus = TransferStatus.Offered,
+    val progress: Float = 0f,
+    val savedPath: String? = null,
+    val failure: String? = null,
+)
+
 data class SessionState(
     val phase: Phase = Phase.Idle,
     val welcome: Welcome? = null,
     val peers: List<com.rigatools.remote.protocol.Peer> = emptyList(),
     val messages: List<ChatMessage> = emptyList(),
     val transfers: List<TransferState> = emptyList(),
+    val uploads: List<UploadState> = emptyList(),
+    val files: List<FileEntry> = emptyList(),
+    val filesLoading: Boolean = false,
+    val filesError: String? = null,
     val failure: Failure? = null,
     val notice: Notice? = null,
 ) {
@@ -72,7 +107,11 @@ data class SessionState(
 
 /**
  * One WebSocket control channel to the PC, following `shared/protocol.md`:
- * hello, welcome, presence, chat, file offers, and HTTP download of offered files.
+ * hello, welcome, presence, chat, `file.offer`/`file.accept` and the HTTP
+ * file endpoints on the same port.
+ *
+ * The saved token only ever travels in the `hello` payload and in the
+ * `X-Rigatools-Token` header. It is never logged and never put in a message.
  */
 class ProtocolClient(
     private val deviceName: String,
@@ -81,11 +120,13 @@ class ProtocolClient(
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(TRANSFER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .pingInterval(PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .build()
 
     private val handler = Handler(Looper.getMainLooper())
-    private val downloads = Executors.newFixedThreadPool(2)
+    private val workers = Executors.newFixedThreadPool(WORKER_THREADS)
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -95,6 +136,7 @@ class ProtocolClient(
     private var port: Int = Protocol.DEFAULT_PORT
     private var token: String = ""
     private var closedByClient = false
+    private val pendingUploads = ConcurrentHashMap<String, PendingUpload>()
 
     fun connect(host: String, port: Int, token: String) {
         this.host = host
@@ -133,28 +175,153 @@ class ProtocolClient(
         return true
     }
 
+    /** Retries a failed download of a live offer. New offers download by themselves. */
     fun download(transferId: String) {
         val transfer = _state.value.transfers.firstOrNull { it.offer.transferId == transferId } ?: return
         if (transfer.status == TransferStatus.Downloading) return
-        val maxBytes = _state.value.welcome?.limits?.maxFileBytes ?: Long.MAX_VALUE
-        if (transfer.offer.size > maxBytes) {
-            setTransfer(transferId) { it.copy(status = TransferStatus.Failed, failure = "too_large") }
-            sendEnvelope(
-                "file.reject",
-                JSONObject().put("transferId", transferId).put("reason", "too_large"),
-                replyTo = transfer.offerId,
-            )
+        startOfferDownload(transfer)
+    }
+
+    /** Downloads a row from `GET /files`. Only server offers can be fetched. */
+    fun downloadListed(transferId: String) {
+        val entry = _state.value.files.firstOrNull { it.file.transferId == transferId } ?: return
+        if (entry.file.direction != "download") return
+        if (entry.status == TransferStatus.Downloading) return
+        val maxBytes = maxFileBytes()
+        if (entry.file.size > maxBytes) {
+            setFile(transferId) { it.copy(status = TransferStatus.Failed, failure = REASON_TOO_LARGE) }
             return
         }
-        setTransfer(transferId) {
-            it.copy(status = TransferStatus.Downloading, failure = null, progress = 0f)
+        setFile(transferId) { it.copy(status = TransferStatus.Downloading, progress = 0f, failure = null) }
+        sendEnvelope("file.accept", JSONObject().put("transferId", transferId))
+        submit {
+            try {
+                val target = uniqueFile(downloadsDir, entry.file.name)
+                downloadsDir.mkdirs()
+                val url = serverUrl("${Protocol.FILES_PATH}/$transferId")
+                    ?: throw IOException("Bad file url")
+                downloadTo(url, target, entry.file.size, entry.file.sha256) { progress ->
+                    setFile(transferId) { it.copy(progress = progress) }
+                }
+                setFile(transferId) {
+                    it.copy(status = TransferStatus.Saved, savedPath = target.absolutePath, progress = 1f)
+                }
+            } catch (e: Exception) {
+                setFile(transferId) {
+                    it.copy(status = TransferStatus.Failed, failure = failureCode(e))
+                }
+            }
         }
-        sendEnvelope(
-            "file.accept",
-            JSONObject().put("transferId", transferId),
-            replyTo = transfer.offerId,
-        )
-        downloads.execute { runDownload(transfer) }
+    }
+
+    /** Fetches the list of transfers this session may see. */
+    fun refreshFiles() {
+        if (_state.value.phase != SessionState.Phase.Ready) return
+        if (_state.value.filesLoading) return
+        _state.update { it.copy(filesLoading = true, filesError = null) }
+        submit {
+            try {
+                val url = serverUrl(Protocol.FILES_PATH) ?: throw IOException("Bad files url")
+                val request = Request.Builder()
+                    .url(url)
+                    .header(Protocol.TOKEN_HEADER, token)
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpStatusException(response.code)
+                    val parsed = Protocol.parseFileList(JSONObject(response.body.string()))
+                    _state.update { session ->
+                        session.copy(
+                            filesLoading = false,
+                            files = mergeFiles(session.files, parsed),
+                            filesError = null,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(filesLoading = false, filesError = failureCode(e))
+                }
+            }
+        }
+    }
+
+    fun deleteFile(transferId: String) {
+        if (_state.value.phase != SessionState.Phase.Ready) return
+        val name = _state.value.files.firstOrNull { it.file.transferId == transferId }?.file?.name.orEmpty()
+        submit {
+            try {
+                val url = serverUrl("${Protocol.FILES_PATH}/$transferId")
+                    ?: throw IOException("Bad file url")
+                val request = Request.Builder()
+                    .url(url)
+                    .header(Protocol.TOKEN_HEADER, token)
+                    .delete()
+                    .build()
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpStatusException(response.code)
+                }
+                _state.update { session ->
+                    session.copy(
+                        files = session.files.filterNot { it.file.transferId == transferId },
+                        notice = Notice("file_deleted", name),
+                    )
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(notice = Notice("delete_failed", failureCode(e)))
+                }
+            }
+        }
+    }
+
+    /**
+     * Offers a file to the PC. The bytes move only after the server sends
+     * `file.accept { uploadUrl }`, and then this app sends an HTTP `PUT`.
+     */
+    fun offerUpload(
+        name: String,
+        size: Long,
+        mime: String,
+        sha256: String?,
+        open: () -> InputStream?,
+    ) {
+        if (_state.value.phase != SessionState.Phase.Ready) return
+        val transferId = Protocol.newId()
+        val safeName = name.take(120).ifEmpty { "file" }
+        if (size < 0) {
+            _state.update {
+                it.copy(notice = Notice("upload_unreadable", ""))
+            }
+            return
+        }
+        if (size > maxFileBytes()) {
+            _state.update {
+                it.copy(
+                    uploads = it.uploads + UploadState(
+                        transferId = transferId,
+                        name = safeName,
+                        size = size,
+                        status = TransferStatus.Failed,
+                        failure = REASON_TOO_LARGE,
+                    ),
+                )
+            }
+            return
+        }
+        val payload = JSONObject()
+            .put("transferId", transferId)
+            .put("name", safeName)
+            .put("size", size)
+            .put("mime", mime)
+        if (!sha256.isNullOrEmpty()) payload.put("sha256", sha256)
+        pendingUploads[transferId] = PendingUpload(transferId, safeName, size, mime, sha256, open)
+        _state.update {
+            it.copy(uploads = it.uploads + UploadState(transferId, safeName, size))
+        }
+        if (!sendEnvelope("file.offer", payload)) {
+            pendingUploads.remove(transferId)
+            setUpload(transferId) { it.copy(status = TransferStatus.Failed, failure = "io_error") }
+        }
     }
 
     fun clearNotice() {
@@ -167,11 +334,12 @@ class ProtocolClient(
         sendEnvelope("disconnect", JSONObject().put("reason", "client_close"))
         socket?.close(CLOSE_NORMAL, "client_close")
         socket = null
+        pendingUploads.clear()
         _state.update { it.copy(phase = SessionState.Phase.Closed) }
     }
 
     fun close() {
-        downloads.shutdownNow()
+        workers.shutdownNow()
         disconnect()
     }
 
@@ -232,6 +400,7 @@ class ProtocolClient(
                         failure = null,
                     )
                 }
+                refreshFiles()
             }
 
             "reject" -> {
@@ -285,27 +454,42 @@ class ProtocolClient(
 
             "file.offer" -> {
                 val offer = Protocol.parseFileOffer(payload) ?: return
-                // Only downloads from the PC are handled; this app does not upload yet.
+                // Only a server offer has a downloadUrl. A client upload is started by this app.
                 if (offer.downloadUrl == null) return
-                _state.update { session ->
-                    if (session.transfers.any { it.offer.transferId == offer.transferId }) {
-                        session
-                    } else {
-                        session.copy(transfers = session.transfers + TransferState(offer, id))
-                    }
+                if (_state.value.transfers.any { it.offer.transferId == offer.transferId }) return
+                val transfer = TransferState(offer, id)
+                _state.update { it.copy(transfers = it.transfers + transfer) }
+                startOfferDownload(transfer)
+            }
+
+            "file.accept" -> {
+                val transferId = payload.optString("transferId")
+                val pending = pendingUploads.remove(transferId) ?: return
+                val uploadUrl = payload.optString("uploadUrl").ifEmpty {
+                    "${Protocol.FILES_PATH}/$transferId"
                 }
+                setUpload(transferId) { it.copy(status = TransferStatus.Uploading, progress = 0f) }
+                submit { runUpload(pending, uploadUrl) }
+            }
+
+            "file.received" -> {
+                val transferId = payload.optString("transferId")
+                if (transferId.isEmpty()) return
+                setUpload(transferId) {
+                    it.copy(
+                        status = TransferStatus.Saved,
+                        savedPath = payload.optString("savedPath").ifEmpty { null },
+                        progress = 1f,
+                        failure = null,
+                    )
+                }
+                refreshFiles()
             }
 
             "file.reject", "file.failed" -> {
                 val transferId = payload.optString("transferId")
-                if (transferId.isNotEmpty()) {
-                    setTransfer(transferId) {
-                        it.copy(
-                            status = TransferStatus.Failed,
-                            failure = payload.optString("reason"),
-                        )
-                    }
-                }
+                val reason = payload.optString("reason")
+                if (transferId.isNotEmpty()) markFailed(transferId, reason)
             }
 
             "error" -> {
@@ -340,52 +524,138 @@ class ProtocolClient(
         }
     }
 
-    private fun onSocketClosed(code: Int) {
-        cancelHelloTimeout()
-        val current = _state.value
-        if (current.phase == SessionState.Phase.Closed) return
-        val mapped = when (code) {
-            CLOSE_AUTH_FAILED -> Failure.WrongToken
-            CLOSE_BAD_HANDSHAKE -> Failure.VersionMismatch
-            CLOSE_BUSY -> Failure.Busy
-            CLOSE_IDLE -> Failure.IdleTimeout
-            else -> Failure.Lost
+    private fun startOfferDownload(transfer: TransferState) {
+        val offer = transfer.offer
+        if (offer.size > maxFileBytes()) {
+            setTransfer(offer.transferId) {
+                it.copy(status = TransferStatus.Failed, failure = REASON_TOO_LARGE)
+            }
+            sendEnvelope(
+                "file.reject",
+                JSONObject().put("transferId", offer.transferId).put("reason", REASON_TOO_LARGE),
+                replyTo = transfer.offerId,
+            )
+            return
         }
-        _state.update {
-            it.copy(
-                phase = SessionState.Phase.Closed,
-                failure = it.failure ?: mapped,
+        val path = offer.downloadUrl
+        if (path == null) {
+            setTransfer(offer.transferId) {
+                it.copy(status = TransferStatus.Failed, failure = "io_error")
+            }
+            return
+        }
+        setTransfer(offer.transferId) {
+            it.copy(status = TransferStatus.Downloading, progress = 0f, failure = null)
+        }
+        sendEnvelope(
+            "file.accept",
+            JSONObject().put("transferId", offer.transferId),
+            replyTo = transfer.offerId,
+        )
+        submit {
+            try {
+                val url = serverUrl(path) ?: throw IOException("Bad file url")
+                val target = uniqueFile(downloadsDir, offer.name)
+                downloadsDir.mkdirs()
+                downloadTo(url, target, offer.size, offer.sha256) { progress ->
+                    setTransfer(offer.transferId) { it.copy(progress = progress) }
+                }
+                setTransfer(offer.transferId) {
+                    it.copy(status = TransferStatus.Saved, savedPath = target.absolutePath, progress = 1f)
+                }
+                sendEnvelope("ack", JSONObject().put("status", "ok"), replyTo = transfer.offerId)
+            } catch (e: Exception) {
+                val code = failureCode(e)
+                setTransfer(offer.transferId) {
+                    it.copy(status = TransferStatus.Failed, failure = code)
+                }
+                sendEnvelope(
+                    "file.failed",
+                    JSONObject().put("transferId", offer.transferId).put("reason", wireReason(code)),
+                )
+            }
+        }
+    }
+
+    private fun runUpload(pending: PendingUpload, uploadUrl: String) {
+        try {
+            val url = serverUrl(uploadUrl) ?: throw IOException("Bad upload url")
+            val body = object : RequestBody() {
+                override fun contentType(): MediaType? = pending.mime.toMediaTypeOrNull()
+
+                override fun contentLength(): Long = pending.size
+
+                override fun writeTo(sink: BufferedSink) {
+                    val input = pending.open() ?: throw IOException("Cannot read the file")
+                    input.use { stream ->
+                        val buffer = ByteArray(BUFFER_BYTES)
+                        var sent = 0L
+                        var lastPercent = -1
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            sink.write(buffer, 0, read)
+                            sent += read
+                            val percent = if (pending.size > 0) ((sent * 100) / pending.size).toInt() else 0
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                val progress = if (pending.size > 0) {
+                                    (sent.toFloat() / pending.size).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                setUpload(pending.transferId) { it.copy(progress = progress) }
+                            }
+                        }
+                    }
+                }
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header(Protocol.TOKEN_HEADER, token)
+                .put(body)
+                .build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
+            }
+            // The server confirms with file.received and the saved path.
+            setUpload(pending.transferId) {
+                if (it.status == TransferStatus.Uploading) {
+                    it.copy(status = TransferStatus.Confirming, progress = 1f)
+                } else {
+                    it
+                }
+            }
+        } catch (e: Exception) {
+            val code = failureCode(e)
+            setUpload(pending.transferId) {
+                it.copy(status = TransferStatus.Failed, failure = code)
+            }
+            sendEnvelope(
+                "file.failed",
+                JSONObject().put("transferId", pending.transferId).put("reason", wireReason(code)),
             )
         }
     }
 
-    private fun runDownload(transfer: TransferState) {
-        val offer = transfer.offer
-        val path = offer.downloadUrl ?: run {
-            failTransfer(transfer, "io_error")
-            return
-        }
-        val url = if (path.startsWith("http://") || path.startsWith("https://")) {
-            path
-        } else {
-            "http://$host:$port$path"
-        }
-        val target = uniqueFile(downloadsDir, offer.name)
-        var written = false
+    private fun downloadTo(
+        url: String,
+        target: File,
+        expectedSize: Long,
+        expectedHash: String?,
+        onProgress: (Float) -> Unit,
+    ) {
+        var success = false
         try {
-            downloadsDir.mkdirs()
             val request = Request.Builder()
                 .url(url)
                 .header(Protocol.TOKEN_HEADER, token)
                 .build()
             http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    failTransfer(transfer, "io_error")
-                    return
-                }
+                if (!response.isSuccessful) throw HttpStatusException(response.code)
                 val digest = MessageDigest.getInstance("SHA-256")
                 var received = 0L
-                val total = if (offer.size > 0) offer.size else response.body.contentLength()
+                val total = if (expectedSize > 0) expectedSize else response.body.contentLength()
                 FileOutputStream(target).use { output ->
                     response.body.byteStream().use { input ->
                         val buffer = ByteArray(BUFFER_BYTES)
@@ -395,45 +665,51 @@ class ProtocolClient(
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
                             received += read
-                            val progress = if (total > 0) {
-                                (received.toFloat() / total).coerceIn(0f, 1f)
-                            } else {
-                                0f
-                            }
-                            setTransfer(offer.transferId) { it.copy(progress = progress) }
+                            onProgress(
+                                if (total > 0) (received.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                            )
                         }
                     }
                 }
-                written = true
+                if (expectedSize >= 0 && received != expectedSize) throw SizeMismatchException()
                 val hash = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-                if (offer.sha256 != null && !offer.sha256.equals(hash, ignoreCase = true)) {
-                    target.delete()
-                    failTransfer(transfer, "hash_mismatch")
-                    return
+                if (expectedHash != null && !expectedHash.equals(hash, ignoreCase = true)) {
+                    throw HashMismatchException()
                 }
-                setTransfer(offer.transferId) {
-                    it.copy(
-                        status = TransferStatus.Saved,
-                        savedPath = target.absolutePath,
-                        progress = 1f,
-                    )
-                }
-                sendEnvelope("ack", JSONObject().put("status", "ok"), replyTo = transfer.offerId)
+                success = true
             }
-        } catch (e: Exception) {
-            if (written) target.delete()
-            failTransfer(transfer, "io_error")
+        } finally {
+            if (!success) target.delete()
         }
     }
 
-    private fun failTransfer(transfer: TransferState, reason: String) {
-        setTransfer(transfer.offer.transferId) {
-            it.copy(status = TransferStatus.Failed, failure = reason)
+    private fun markFailed(transferId: String, reason: String) {
+        val code = reason.ifEmpty { "io_error" }
+        _state.update { session ->
+            session.copy(
+                transfers = session.transfers.map {
+                    if (it.offer.transferId == transferId) {
+                        it.copy(status = TransferStatus.Failed, failure = code)
+                    } else {
+                        it
+                    }
+                },
+                uploads = session.uploads.map {
+                    if (it.transferId == transferId) {
+                        it.copy(status = TransferStatus.Failed, failure = code)
+                    } else {
+                        it
+                    }
+                },
+                files = session.files.map {
+                    if (it.file.transferId == transferId) {
+                        it.copy(status = TransferStatus.Failed, failure = code)
+                    } else {
+                        it
+                    }
+                },
+            )
         }
-        sendEnvelope(
-            "file.failed",
-            JSONObject().put("transferId", transfer.offer.transferId).put("reason", reason),
-        )
     }
 
     private fun setTransfer(transferId: String, change: (TransferState) -> TransferState) {
@@ -444,6 +720,50 @@ class ProtocolClient(
                 },
             )
         }
+    }
+
+    private fun setUpload(transferId: String, change: (UploadState) -> UploadState) {
+        _state.update { session ->
+            session.copy(
+                uploads = session.uploads.map {
+                    if (it.transferId == transferId) change(it) else it
+                },
+            )
+        }
+    }
+
+    private fun setFile(transferId: String, change: (FileEntry) -> FileEntry) {
+        _state.update { session ->
+            session.copy(
+                files = session.files.map {
+                    if (it.file.transferId == transferId) change(it) else it
+                },
+            )
+        }
+    }
+
+    private fun mergeFiles(existing: List<FileEntry>, fresh: List<RemoteFile>): List<FileEntry> {
+        val known = existing.associateBy { it.file.transferId }
+        return fresh.map { file ->
+            val old = known[file.transferId]
+            FileEntry(
+                file = file,
+                status = old?.status ?: TransferStatus.Offered,
+                progress = old?.progress ?: 0f,
+                savedPath = old?.savedPath,
+                failure = old?.failure,
+            )
+        }
+    }
+
+    private fun maxFileBytes(): Long =
+        _state.value.welcome?.limits?.maxFileBytes?.takeIf { it > 0 } ?: Long.MAX_VALUE
+
+    private fun serverUrl(path: String): String? {
+        if (path.startsWith("/")) return "http://$host:$port$path"
+        val parsed = path.toHttpUrlOrNull() ?: return null
+        if (parsed.host != host || parsed.port != port) return null
+        return parsed.toString()
     }
 
     private fun uniqueFile(directory: File, rawName: String): File {
@@ -459,6 +779,14 @@ class ProtocolClient(
             index++
         }
         return candidate
+    }
+
+    private fun submit(task: () -> Unit) {
+        try {
+            workers.execute(task)
+        } catch (e: RejectedExecutionException) {
+            // The session is closing; the transfer is dropped with it.
+        }
     }
 
     private fun sendEnvelope(type: String, payload: JSONObject, replyTo: String? = null, id: String = Protocol.newId()): Boolean {
@@ -478,6 +806,40 @@ class ProtocolClient(
                 failure = it.failure ?: failure,
             )
         }
+    }
+
+    private fun onSocketClosed(code: Int) {
+        cancelHelloTimeout()
+        val current = _state.value
+        if (current.phase == SessionState.Phase.Closed) return
+        val mapped = when (code) {
+            CLOSE_AUTH_FAILED -> Failure.WrongToken
+            CLOSE_BAD_HANDSHAKE -> Failure.VersionMismatch
+            CLOSE_BUSY -> Failure.Busy
+            CLOSE_IDLE -> Failure.IdleTimeout
+            else -> Failure.Lost
+        }
+        _state.update {
+            it.copy(
+                phase = SessionState.Phase.Closed,
+                failure = it.failure ?: mapped,
+            )
+        }
+    }
+
+    private fun failureCode(e: Throwable): String = when (e) {
+        is HttpStatusException -> "http_${e.code}"
+        is HashMismatchException -> "hash_mismatch"
+        is SizeMismatchException -> "size_mismatch"
+        is SocketTimeoutException -> "timeout"
+        else -> "io_error"
+    }
+
+    /** `file.failed` accepts a fixed set of reasons, so map HTTP faults to them. */
+    private fun wireReason(code: String): String = when (code) {
+        "hash_mismatch", "size_mismatch", "timeout", "cancelled" -> code
+        "http_401" -> "token_invalid"
+        else -> "io_error"
     }
 
     private fun mapFailure(t: Throwable): Failure = when (t) {
@@ -507,11 +869,29 @@ class ProtocolClient(
         helloTimeout = null
     }
 
+    private data class PendingUpload(
+        val transferId: String,
+        val name: String,
+        val size: Long,
+        val mime: String,
+        val sha256: String?,
+        val open: () -> InputStream?,
+    )
+
+    private class HttpStatusException(val code: Int) : Exception()
+
+    private class HashMismatchException : Exception()
+
+    private class SizeMismatchException : Exception()
+
     private companion object {
         const val CONNECT_TIMEOUT_SECONDS = 10L
+        const val TRANSFER_TIMEOUT_SECONDS = 60L
         const val PING_INTERVAL_SECONDS = 20L
         const val HELLO_TIMEOUT_MS = 10_000L
         const val BUFFER_BYTES = 64 * 1024
+        const val WORKER_THREADS = 3
+        const val REASON_TOO_LARGE = "too_large"
         const val CLOSE_NORMAL = 1000
         const val CLOSE_AUTH_FAILED = 4401
         const val CLOSE_BAD_HANDSHAKE = 4400

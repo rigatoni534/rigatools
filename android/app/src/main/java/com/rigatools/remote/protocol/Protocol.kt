@@ -16,11 +16,12 @@ object Protocol {
     const val VERSION = 1
     const val DEFAULT_PORT = 6767
     const val WS_PATH = "/ws"
+    const val FILES_PATH = "/files"
     const val TOKEN_HEADER = "X-Rigatools-Token"
     const val DEVICE_KIND = "android"
     const val NIL_PEER_ID = "00000000-0000-0000-0000-000000000000"
 
-    /** This app only implements chat and file download in protocol v1. */
+    /** This app implements chat and file transfer in protocol v1. */
     val CAPABILITIES = listOf("message", "file")
 
     private val TIMESTAMP: DateTimeFormatter =
@@ -120,6 +121,27 @@ object Protocol {
             mime = payload.optString("mime", "application/octet-stream"),
             sha256 = sha256,
             downloadUrl = downloadUrl,
+        )
+    }
+
+    /** Parses the `GET /files` body: `{ "files": [ ... ] }`. */
+    fun parseFileList(json: JSONObject): List<RemoteFile> {
+        val array = json.optJSONArray("files") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index -> parseRemoteFile(array.optJSONObject(index)) }
+    }
+
+    private fun parseRemoteFile(json: JSONObject?): RemoteFile? {
+        if (json == null) return null
+        val transferId = json.optString("transferId").ifEmpty { return null }
+        val name = json.optString("name").ifEmpty { return null }
+        val sha256 = if (json.isNull("sha256")) null else json.optString("sha256").ifEmpty { null }
+        return RemoteFile(
+            transferId = transferId,
+            name = name,
+            size = json.optLong("size", 0L),
+            sha256 = sha256,
+            createdAt = json.optString("createdAt"),
+            direction = json.optString("direction", "download"),
         )
     }
 

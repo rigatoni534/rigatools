@@ -3,17 +3,21 @@ package com.rigatools.remote
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.rigatools.remote.data.SecureTokenStore
 import com.rigatools.remote.data.SettingsStore
 import com.rigatools.remote.data.ThemeMode
 import com.rigatools.remote.net.Failure
+import com.rigatools.remote.net.FileEntry
 import com.rigatools.remote.protocol.Notice
 import com.rigatools.remote.net.ProtocolClient
 import com.rigatools.remote.net.SessionState
 import com.rigatools.remote.net.TransferState
+import com.rigatools.remote.net.UploadState
 import com.rigatools.remote.protocol.ChatMessage
 import com.rigatools.remote.protocol.Peer
 import com.rigatools.remote.protocol.Protocol
@@ -31,7 +35,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 enum class Screen { Connect, Session }
 
@@ -48,6 +54,10 @@ data class AppUiState(
     val peers: List<Peer> = emptyList(),
     val messages: List<ChatMessage> = emptyList(),
     val transfers: List<TransferState> = emptyList(),
+    val uploads: List<UploadState> = emptyList(),
+    val files: List<FileEntry> = emptyList(),
+    val filesLoading: Boolean = false,
+    val filesError: String? = null,
     val notice: Notice? = null,
 )
 
@@ -73,7 +83,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _ui.value = AppUiState(
             host = settings.host,
             port = settings.port,
-            token = token.orEmpty(),
+            // The saved token stays out of the UI; the field starts empty.
+            token = "",
             hasSavedToken = token != null,
             themeMode = settings.themeMode,
         )
@@ -101,7 +112,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val state = _ui.value
         val host = normaliseHost(state.host)
         val port = state.port.trim().toIntOrNull()
-        val token = state.token.trim()
+        val typedToken = state.token.trim()
+        val token = typedToken.ifEmpty { savedToken.orEmpty() }
         val problem = when {
             host.isEmpty() -> Failure.MissingHost
             port == null || port !in 1..65535 -> Failure.BadPort
@@ -141,6 +153,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 peers = emptyList(),
                 messages = emptyList(),
                 transfers = emptyList(),
+                uploads = emptyList(),
+                files = emptyList(),
+                filesLoading = false,
+                filesError = null,
                 failure = null,
             )
         }
@@ -154,6 +170,83 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun download(transferId: String) {
         client?.download(transferId)
+    }
+
+    fun refreshFiles() {
+        client?.refreshFiles()
+    }
+
+    fun downloadFile(transferId: String) {
+        client?.downloadListed(transferId)
+    }
+
+    fun deleteFile(transferId: String) {
+        client?.deleteFile(transferId)
+    }
+
+    /** Hashes the picked file once, then offers it; the bytes move after the PC accepts. */
+    fun uploadFile(uri: Uri) {
+        val current = client ?: return
+        val resolver = getApplication<Application>().contentResolver
+        scope.launch {
+            val meta = withContext(Dispatchers.IO) {
+                var name = "file"
+                var size = -1L
+                try {
+                    resolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIndex >= 0) {
+                                cursor.getString(nameIndex)?.takeIf { it.isNotBlank() }?.let { name = it }
+                            }
+                            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                                size = cursor.getLong(sizeIndex)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // The hash pass can still supply the size.
+                }
+                var sha = ""
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    resolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(UPLOAD_BUFFER_BYTES)
+                        var total = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            digest.update(buffer, 0, read)
+                            total += read
+                        }
+                        if (size < 0) size = total
+                    }
+                    sha = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+                } catch (e: Exception) {
+                    sha = ""
+                }
+                UploadMeta(name, size, sha)
+            }
+            if (meta.size < 0 || meta.sha.isEmpty()) {
+                _ui.update { it.copy(notice = Notice("upload_unreadable", "")) }
+                return@launch
+            }
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            current.offerUpload(meta.name, meta.size, mime, meta.sha) {
+                try {
+                    resolver.openInputStream(uri)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
     }
 
     fun setTheme(mode: ThemeMode) {
@@ -225,6 +318,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     else -> Screen.Connect
                 },
                 connecting = phase == SessionState.Phase.Handshaking,
+                token = if (phase == SessionState.Phase.Ready) "" else ui.token,
                 hasSavedToken = savedToken != null,
                 failure = when {
                     session.failure != null -> session.failure
@@ -235,6 +329,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 peers = session.peers,
                 messages = session.messages,
                 transfers = session.transfers,
+                uploads = session.uploads,
+                files = session.files,
+                filesLoading = session.filesLoading,
+                filesError = session.filesError,
                 notice = session.notice ?: ui.notice,
             )
         }
@@ -277,8 +375,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return external ?: File(application.filesDir, "downloads")
     }
 
+    private data class UploadMeta(val name: String, val size: Long, val sha: String)
+
     private companion object {
         const val MAX_MESSAGE_LENGTH = 8000
         const val AUTO_CHECK_DELAY_MS = 3_000L
+        const val UPLOAD_BUFFER_BYTES = 64 * 1024
     }
 }
