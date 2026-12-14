@@ -48,15 +48,51 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Grant wrapper
         run: chmod +x android/gradlew
-      - name: Assemble debug
+      - name: Check the signing secrets
+        env:
+          RIGATOOLS_KEYSTORE_BASE64: ${{ secrets.RIGATOOLS_KEYSTORE_BASE64 }}
+          RIGATOOLS_KEYSTORE_PASSWORD: ${{ secrets.RIGATOOLS_KEYSTORE_PASSWORD }}
+          RIGATOOLS_KEY_ALIAS: ${{ secrets.RIGATOOLS_KEY_ALIAS }}
+          RIGATOOLS_KEY_PASSWORD: ${{ secrets.RIGATOOLS_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RIGATOOLS_KEYSTORE_BASE64" ]; then
+            echo "::error::The RIGATOOLS_KEYSTORE_BASE64 secret is empty. Add the base64 release keystore, or the build would publish an unsigned apk."
+            exit 1
+          fi
+          missing=""
+          [ -z "$RIGATOOLS_KEYSTORE_PASSWORD" ] && missing="$missing RIGATOOLS_KEYSTORE_PASSWORD"
+          [ -z "$RIGATOOLS_KEY_ALIAS" ] && missing="$missing RIGATOOLS_KEY_ALIAS"
+          [ -z "$RIGATOOLS_KEY_PASSWORD" ] && missing="$missing RIGATOOLS_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::These signing secrets are empty:$missing. The release apk would be unsigned."
+            exit 1
+          fi
+      - name: Decode the release keystore
+        env:
+          RIGATOOLS_KEYSTORE_BASE64: ${{ secrets.RIGATOOLS_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$RIGATOOLS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/rigatools-release.jks"
+          test -s "$RUNNER_TEMP/rigatools-release.jks"
+      - name: Assemble release
         working-directory: android
-        run: ./gradlew :app:assembleDebug --no-daemon
+        env:
+          RIGATOOLS_KEYSTORE: ${{ runner.temp }}/rigatools-release.jks
+          RIGATOOLS_KEYSTORE_PASSWORD: ${{ secrets.RIGATOOLS_KEYSTORE_PASSWORD }}
+          RIGATOOLS_KEY_ALIAS: ${{ secrets.RIGATOOLS_KEY_ALIAS }}
+          RIGATOOLS_KEY_PASSWORD: ${{ secrets.RIGATOOLS_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
       - name: Rename apk
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Rigatools-remote-debug.apk
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "::error::$apk is missing. The release build is unsigned; check the signing secrets."
+            exit 1
+          fi
+          cp "$apk" Rigatools-remote.apk
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: Rigatools-remote-debug.apk
+          path: Rigatools-remote.apk
           if-no-files-found: error
 
   draft:
@@ -84,7 +120,7 @@ jobs:
         run: |
           gh release create "v$VERSION" \
             artifacts/desktop-zip/Rigatools-win-x64.zip \
-            artifacts/apk/Rigatools-remote-debug.apk \
+            artifacts/apk/Rigatools-remote.apk \
             --draft \
             --title "Rigatools v$VERSION" \
             --target main \
