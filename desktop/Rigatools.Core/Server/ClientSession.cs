@@ -305,7 +305,6 @@ internal sealed class ClientSession
         }
 
         var sender = _peer!;
-        await SendAsync(MessageTypes.Ack, writer => writer.WriteString("status", "ok"), envelope.Id, cancellationToken).ConfigureAwait(false);
 
         ConnectedPeer? receiver = null;
         if (target is { } peerId)
@@ -317,6 +316,8 @@ internal sealed class ClientSession
                 return;
             }
         }
+
+        await SendAsync(MessageTypes.Ack, writer => writer.WriteString("status", "ok"), envelope.Id, cancellationToken).ConfigureAwait(false);
 
         var sentAt = ProtocolConstants.Timestamp(DateTimeOffset.UtcNow);
         var payload = Envelope.Create(MessageTypes.MessageReceived, writer =>
@@ -365,7 +366,7 @@ internal sealed class ClientSession
             writer.WriteNumber("port", _server.BoundPort);
             writer.WritePropertyName("capabilities");
             writer.WriteStartArray();
-            foreach (var capability in new[] { "message", "file", "voice", "screen.share", "input" })
+            foreach (var capability in new[] { "message" })
             {
                 writer.WriteStringValue(capability);
             }

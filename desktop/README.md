@@ -26,7 +26,7 @@ dotnet publish Rigatools.Desktop/Rigatools.Desktop.csproj -c Release -r win-x64 
 
 ## Server (port 6767)
 
-The server follows `../shared/protocol.md` version 1. It does the handshake, presence, messages, ping/pong and disconnect now. File, voice, screen and input messages answer with `error { code: "not_implemented" }` until their handlers land.
+The server follows `../shared/protocol.md` version 1. It advertises only the `message` capability until the other handlers exist. It does the handshake, presence, messages, ping/pong and disconnect now. File, voice, screen and input messages answer with `error { code: "not_implemented" }` until their handlers land.
 
 ```bash
 dotnet run --project Rigatools.ServerHost
@@ -55,7 +55,7 @@ Binding rules, enforced by `BindAddressPolicy`:
 
 HTTP on the same port: `GET /health` (no token), `GET /ws` (WebSocket), `/files` (answers `501 not_implemented` for now).
 
-Token file: `%APPDATA%\Rigatools\token`, 26 lowercase base32 characters, compared in constant time. Windows profile permissions protect the file. A tighter ACL is on the list for a later pass.
+Token file: `%APPDATA%\Rigatools\token`, 26 lowercase base32 characters, compared in constant time. On first write the server uses `icacls` to remove inherited access and grant only the current Windows account.
 
 ## Test
 

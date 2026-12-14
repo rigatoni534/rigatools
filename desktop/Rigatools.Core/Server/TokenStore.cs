@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -5,7 +7,7 @@ namespace Rigatools.Core.Server;
 
 /// <summary>
 /// The shared pairing token. 26 lowercase base32 characters, as shared/protocol.md section 2 says.
-/// The file lives in the user profile, which Windows protects with the user's own permissions.
+/// On Windows the file is restricted to the current account with icacls.
 /// </summary>
 public sealed class TokenStore
 {
@@ -36,6 +38,7 @@ public sealed class TokenStore
         var token = CreateToken();
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, token);
+        RestrictToCurrentUser(FilePath);
         return token;
     }
 
@@ -81,5 +84,45 @@ public sealed class TokenStore
         var left = Encoding.ASCII.GetBytes(expected);
         var right = Encoding.ASCII.GetBytes(candidate!);
         return CryptographicOperations.FixedTimeEquals(left, right);
+    }
+
+    /// <summary>
+    /// Remove inherited access and grant only this Windows account. Best effort:
+    /// the user profile permissions still protect the file if icacls is blocked.
+    /// </summary>
+    private static void RestrictToCurrentUser(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var user = Environment.UserName;
+        if (string.IsNullOrWhiteSpace(user))
+        {
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo("icacls")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            startInfo.ArgumentList.Add(path);
+            startInfo.ArgumentList.Add("/inheritance:r");
+            startInfo.ArgumentList.Add("/grant:r");
+            startInfo.ArgumentList.Add($"{user}:F");
+
+            using var process = Process.Start(startInfo);
+            process?.WaitForExit(3000);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            // The profile permissions still apply.
+        }
     }
 }

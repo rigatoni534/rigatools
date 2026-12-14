@@ -77,21 +77,4 @@ internal sealed record DeviceInfo(string Kind, string Name, string AppVersion, s
         device = new DeviceInfo(kind, name, appVersion, capabilities.ToArray());
         return true;
     }
-
-    public void WriteTo(Utf8JsonWriter writer)
-    {
-        writer.WriteStartObject();
-        writer.WriteString("kind", Kind);
-        writer.WriteString("name", Name);
-        writer.WriteString("appVersion", AppVersion);
-        writer.WritePropertyName("capabilities");
-        writer.WriteStartArray();
-        foreach (var capability in Capabilities)
-        {
-            writer.WriteStringValue(capability);
-        }
-
-        writer.WriteEndArray();
-        writer.WriteEndObject();
-    }
 }

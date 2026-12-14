@@ -29,15 +29,6 @@ public static class MessageTypes
     public const string Ping = "ping";
     public const string Pong = "pong";
 
-    public static readonly IReadOnlySet<string> Known = new HashSet<string>(StringComparer.Ordinal)
-    {
-        Hello, Welcome, Reject, MessageSend, MessageReceived, Ack, Presence,
-        FileOffer, FileAccept, FileReject, FileReceived, FileFailed,
-        VoiceOffer, VoiceAnswer, VoiceIce, VoiceFrame, VoiceEnd,
-        ScreenStart, ScreenStop, ScreenFrame, InputEvent,
-        Error, Disconnect, Ping, Pong,
-    };
-
     private static readonly IReadOnlySet<string> ServerOnly = new HashSet<string>(StringComparer.Ordinal)
     {
         Welcome, Reject, MessageReceived, Presence, FileReceived, ScreenFrame,
