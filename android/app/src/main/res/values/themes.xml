@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Compose Material 3 theme paints the screen; this platform theme only removes the action bar and sets a matching start background. -->
+    <style name="Theme.Rigatools" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFBFE</item>
+    </style>
+</resources>
