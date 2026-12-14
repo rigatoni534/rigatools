@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import com.rigatools.remote.data.SecureTokenStore
@@ -13,20 +12,19 @@ import com.rigatools.remote.data.SettingsStore
 import com.rigatools.remote.data.ThemeMode
 import com.rigatools.remote.net.Failure
 import com.rigatools.remote.net.FileEntry
-import com.rigatools.remote.protocol.Notice
-import com.rigatools.remote.net.ProtocolClient
 import com.rigatools.remote.net.SessionState
 import com.rigatools.remote.net.TransferState
 import com.rigatools.remote.net.UploadState
 import com.rigatools.remote.protocol.ChatMessage
+import com.rigatools.remote.protocol.Notice
 import com.rigatools.remote.protocol.Peer
 import com.rigatools.remote.protocol.Protocol
 import com.rigatools.remote.protocol.Welcome
+import com.rigatools.remote.session.SessionRepository
 import com.rigatools.remote.update.UpdateManager
 import com.rigatools.remote.update.UpdateUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -36,7 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.security.MessageDigest
 
 enum class Screen { Connect, Session }
@@ -61,9 +58,16 @@ data class AppUiState(
     val notice: Notice? = null,
 )
 
+/**
+ * Presentation state only. The session itself lives in [SessionRepository], which is
+ * owned by the Application, so this ViewModel can be cleared and rebuilt without
+ * closing the socket.
+ */
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settings = SettingsStore(application)
+    private val sessionRepository: SessionRepository =
+        (application as RigatoolsApplication).sessionRepository
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _ui = MutableStateFlow(AppUiState())
     val ui: StateFlow<AppUiState> = _ui.asStateFlow()
@@ -72,9 +76,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val updates = UpdateManager(application)
     val updateState: StateFlow<UpdateUiState> = updates.state
 
-    private var client: ProtocolClient? = null
-    private var sessionJob: Job? = null
-    private var sessionToken: String? = null
+    private var pendingToken: String? = null
     private var savedToken: String? = null
 
     init {
@@ -88,6 +90,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             hasSavedToken = token != null,
             themeMode = settings.themeMode,
         )
+        // The activity may have been rebuilt while the socket stayed live.
+        applySession(sessionRepository.session.value)
+        scope.launch {
+            sessionRepository.session.collect { session -> applySession(session) }
+        }
         scope.launch {
             delay(AUTO_CHECK_DELAY_MS)
             updates.check(installedVersion(), manual = false)
@@ -108,7 +115,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connect() {
-        if (client != null) return
+        if (_ui.value.screen == Screen.Session) return
         val state = _ui.value
         val host = normaliseHost(state.host)
         val port = state.port.trim().toIntOrNull()
@@ -129,22 +136,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
         settings.host = host
         settings.port = port.toString()
-        sessionToken = token
+        pendingToken = token
         _ui.update { it.copy(host = host, failure = null, connecting = true) }
-
-        val newClient = ProtocolClient(
-            deviceName = deviceName(),
-            downloadsDir = downloadsDirectory(getApplication()),
-        )
-        client = newClient
-        sessionJob = scope.launch {
-            newClient.state.collect { session -> applySession(session) }
-        }
-        newClient.connect(host, port, token)
+        sessionRepository.connect(host, port, token)
     }
 
     fun disconnect() {
-        releaseClient()
+        sessionRepository.disconnect()
         _ui.update {
             it.copy(
                 screen = Screen.Connect,
@@ -165,28 +163,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String) {
         val body = text.trim()
         if (body.isEmpty()) return
-        client?.sendText(body.take(MAX_MESSAGE_LENGTH))
+        sessionRepository.sendText(body.take(MAX_MESSAGE_LENGTH))
     }
 
     fun download(transferId: String) {
-        client?.download(transferId)
+        sessionRepository.downloadOffer(transferId)
     }
 
     fun refreshFiles() {
-        client?.refreshFiles()
+        sessionRepository.refreshFiles()
     }
 
     fun downloadFile(transferId: String) {
-        client?.downloadListed(transferId)
+        sessionRepository.downloadListed(transferId)
     }
 
     fun deleteFile(transferId: String) {
-        client?.deleteFile(transferId)
+        sessionRepository.deleteFile(transferId)
     }
 
     /** Hashes the picked file once, then offers it; the bytes move after the PC accepts. */
     fun uploadFile(uri: Uri) {
-        val current = client ?: return
         val resolver = getApplication<Application>().contentResolver
         scope.launch {
             val meta = withContext(Dispatchers.IO) {
@@ -239,7 +236,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val mime = resolver.getType(uri) ?: "application/octet-stream"
-            current.offerUpload(meta.name, meta.size, mime, meta.sha) {
+            sessionRepository.offerUpload(meta.name, meta.size, mime, meta.sha) {
                 try {
                     resolver.openInputStream(uri)
                 } catch (e: Exception) {
@@ -267,7 +264,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearNotice() {
-        client?.clearNotice()
+        sessionRepository.clearNotice()
         _ui.update { it.copy(notice = null) }
     }
 
@@ -296,7 +293,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        releaseClient()
+        // Do not touch the session here: it belongs to the Application.
         updates.close()
         scope.cancel()
     }
@@ -304,10 +301,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun applySession(session: SessionState) {
         val phase = session.phase
         if (phase == SessionState.Phase.Ready) {
-            val token = sessionToken
-            if (token != null && token != savedToken) {
-                SecureTokenStore.save(getApplication(), token)
-                savedToken = token
+            val typed = pendingToken
+            if (typed != null && typed != savedToken) {
+                SecureTokenStore.save(getApplication(), typed)
+                savedToken = typed
             }
         }
         _ui.update { ui ->
@@ -336,18 +333,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 notice = session.notice ?: ui.notice,
             )
         }
-        if (phase == SessionState.Phase.Closed) {
-            releaseClient()
-        }
-    }
-
-    private fun releaseClient() {
-        val current = client
-        client = null
-        sessionJob?.cancel()
-        sessionJob = null
-        sessionToken = null
-        current?.close()
     }
 
     private fun installedVersion(): String = try {
@@ -365,14 +350,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         value = value.substringBefore('/')
         value = value.substringBefore(':')
         return value.trim()
-    }
-
-    private fun deviceName(): String =
-        Build.MODEL?.trim()?.takeIf { it.isNotEmpty() }?.take(64) ?: "Android"
-
-    private fun downloadsDirectory(application: Application): File {
-        val external = application.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-        return external ?: File(application.filesDir, "downloads")
     }
 
     private data class UploadMeta(val name: String, val size: Long, val sha: String)
