@@ -36,6 +36,7 @@ public partial class MainWindow : FluentWindow
     private readonly List<ProcessRow> _processRows = [];
     private readonly List<string> _clientMessages = [];
     private readonly List<ChatTurn> _fixTurns = [];
+    private readonly bool _screenshotMode;
 
     private string _token;
     private RigatoolsServer? _server;
@@ -47,6 +48,7 @@ public partial class MainWindow : FluentWindow
     private bool _quitting;
     private bool _firstPeerNotified;
     private bool _uiReady;
+    private bool _runtimeStarted;
     private bool _processRefreshBusy;
     private bool _fixBusy;
     private bool _fixFirstTurn;
@@ -60,8 +62,9 @@ public partial class MainWindow : FluentWindow
     private ProcessRow? _selectedProcess;
     private Guid? _lastProcessAction;
 
-    public MainWindow()
+    public MainWindow(bool screenshotMode = false)
     {
+        _screenshotMode = screenshotMode;
         InitializeComponent();
 
         _notifications = new NotificationService(_loggerFactory);
@@ -86,31 +89,97 @@ public partial class MainWindow : FluentWindow
         FolderText.Text = _receiveFolder;
         ShowStopped("Start the server, then pair a phone.");
 
-        _tray = new TrayIcon();
-        _tray.ShowRequested += (_, _) => Dispatcher.BeginInvoke(ShowFromTray);
-        _tray.CopyAddressRequested += (_, _) => Dispatcher.BeginInvoke(CopyAddressFromTray);
-        _tray.CopyTokenRequested += (_, _) => Dispatcher.BeginInvoke(CopyTokenFromTray);
-        _tray.RestartServerRequested += (_, _) => Dispatcher.BeginInvoke(RestartServerFromTray);
-        _tray.QuitRequested += (_, _) => Dispatcher.BeginInvoke(QuitFromTray);
-        UpdateTrayTooltip();
+        if (!screenshotMode)
+        {
+            _tray = new TrayIcon();
+            _tray.ShowRequested += (_, _) => Dispatcher.BeginInvoke(ShowFromTray);
+            _tray.CopyAddressRequested += (_, _) => Dispatcher.BeginInvoke(CopyAddressFromTray);
+            _tray.CopyTokenRequested += (_, _) => Dispatcher.BeginInvoke(CopyTokenFromTray);
+            _tray.RestartServerRequested += (_, _) => Dispatcher.BeginInvoke(RestartServerFromTray);
+            _tray.QuitRequested += (_, _) => Dispatcher.BeginInvoke(QuitFromTray);
+            UpdateTrayTooltip();
+        }
 
         ClientTokenBox.Text = _token;
         WorkingDirectoryBox.Text = _aiSettings.WorkingDirectory;
+        FreebuffCliPathBox.Text = CustomPath(AiProviderKind.Freebuff);
         McpServerEnabledCheck.IsChecked = _mcp.Settings.ServerEnabled;
         McpCommandEnabledCheck.IsChecked = _mcp.Settings.CommandEnabled;
         _uiReady = true;
-        ProviderCombo.SelectedIndex = _aiSettings.SelectedKind == AiProviderKind.Claude ? 0 : 1;
+        ProviderCombo.SelectedIndex = _aiSettings.SelectedKind == AiProviderKind.Claude ? 1 : 0;
         ProviderPathBox.Text = CustomPath(SelectedKind);
         ProviderChoiceText.Text = $"{AiProviderService.DisplayName(SelectedKind)} · checking…";
         RefreshProviderSummary();
         RefreshMcpUi();
+
+        if (screenshotMode)
+        {
+            ShowInTaskbar = false;
+            // Never put the owner's real pairing token in a committed screenshot.
+            _token = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+            RefreshPairing();
+            ClientTokenBox.Text = _token;
+            ProviderChoiceText.Text = "Freebuff · unavailable";
+            FreebuffStatusText.Text = "Freebuff: CLI installed · not signed in. Sign in in a terminal.";
+            ClaudeStatusText.Text = "Claude Code: unavailable on this machine. The paid access is in Claude Desktop.";
+            FreebuffSetupText.Text = "Freebuff CLI 0.2.39 is installed at %USERPROFILE%\\.bun\\bin\\freebuff.exe. It is not signed in. Run `freebuff login` in a terminal, then Detect again.";
+            FreebuffCliPathBox.Text = CustomPath(AiProviderKind.Freebuff);
+            McpServerStatusText.Text = "Enabled. The endpoint requires the Rigatools token.";
+            McpEndpointText.Text = "http://127.0.0.1:6868/mcp";
+            return;
+        }
+
         _ = DetectProvidersAsync();
         Loaded += MainWindow_Loaded;
     }
 
-    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    /// <summary>Selects a page and fills safe sample state for an offscreen screenshot.</summary>
+    public void PrepareScreenshotPage(string page)
+    {
+        MainTabs.SelectedIndex = page.ToLowerInvariant() switch
+        {
+            "fix" => 1,
+            "speed" => 2,
+            "control" => 3,
+            "client" => 4,
+            "settings" => 5,
+            _ => 0,
+        };
+
+        if (page.Equals("speed", StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshProcessList();
+        }
+        else if (page.Equals("fix", StringComparison.OrdinalIgnoreCase))
+        {
+            FixIssueBox.Text = "My clock shows the wrong time after the PC wakes from sleep. Please diagnose only.";
+            FixStatusText.Text = "Freebuff CLI is installed but not signed in. Sign in to use Fix issue.";
+        }
+        else if (page.Equals("control", StringComparison.OrdinalIgnoreCase))
+        {
+            McpClientStatusText.Text = "Not connected.";
+        }
+        else if (page.Equals("client", StringComparison.OrdinalIgnoreCase))
+        {
+            ClientStatusText.Text = "Not connected. Voice call and screen share are not built yet.";
+        }
+    }
+
+    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         Loaded -= MainWindow_Loaded;
+        StartRuntime();
+    }
+
+    /// <summary>Starts the dashboard and process list without showing the window.</summary>
+    public async void StartRuntime()
+    {
+        if (_runtimeStarted)
+        {
+            return;
+        }
+
+        _runtimeStarted = true;
         if (_dashboard is not null)
         {
             return;
@@ -701,19 +770,65 @@ public partial class MainWindow : FluentWindow
 
     private async void RefreshDetection_Click(object sender, RoutedEventArgs e) => await DetectProvidersAsync();
 
+    private void FreebuffUsePath_Click(object sender, RoutedEventArgs e)
+    {
+        var path = FreebuffCliPathBox.Text.Trim();
+        if (path.Length == 0 || !File.Exists(path))
+        {
+            FreebuffSetupText.Text = "That Freebuff CLI path does not exist.";
+            return;
+        }
+
+        _aiSettings.CustomPaths[KeyFor(AiProviderKind.Freebuff)] = path;
+        _aiSettings.Provider = "freebuff";
+        _aiSettings.Save();
+        ProviderCombo.SelectedIndex = 0;
+        ProviderPathBox.Text = path;
+        FreebuffSetupText.Text = "Path saved. Detecting the CLI…";
+        _ = DetectProvidersAsync();
+    }
+
+    private void FreebuffInstall_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText("npm install -g freebuff");
+            FreebuffSetupText.Text = "Install command copied. Run it in a terminal, then click Detect again.";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            FreebuffSetupText.Text = "Install command: npm install -g freebuff";
+        }
+    }
+
+    private void FreebuffSignIn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText("freebuff login");
+            FreebuffSetupText.Text = "Sign-in command copied. Run `freebuff login` in a terminal and finish the browser sign-in.";
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            FreebuffSetupText.Text = "Sign-in command: freebuff login";
+        }
+    }
+
     private async Task DetectProvidersAsync()
     {
         try
         {
             ClaudeStatusText.Text = "Claude Code: checking…";
-            FreebuffStatusText.Text = "Freebuff Desktop: checking…";
+            FreebuffStatusText.Text = "Freebuff: checking…";
             var claudeTask = _ai.DetectAsync(AiProviderKind.Claude, CustomPath(AiProviderKind.Claude));
             var freebuffTask = _ai.DetectAsync(AiProviderKind.Freebuff, CustomPath(AiProviderKind.Freebuff));
             var detections = await Task.WhenAll(claudeTask, freebuffTask);
             _claudeDetection = detections[0];
             _freebuffDetection = detections[1];
             ClaudeStatusText.Text = $"Claude Code: {_claudeDetection.Detail}";
-            FreebuffStatusText.Text = $"Freebuff Desktop: {_freebuffDetection.Detail}";
+            FreebuffStatusText.Text = $"Freebuff: {_freebuffDetection.Detail}";
+            FreebuffSetupText.Text = _freebuffDetection.Detail;
+            FreebuffCliPathBox.Text = CustomPath(AiProviderKind.Freebuff);
             RefreshProviderSummary();
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
@@ -739,15 +854,15 @@ public partial class MainWindow : FluentWindow
         var name = AiProviderService.DisplayName(SelectedKind);
         if (!detection.Found)
         {
-            ProviderChoiceText.Text = $"{name} · not found";
+            ProviderChoiceText.Text = $"{name} · not installed";
         }
-        else if (!detection.Runnable)
+        else if (!detection.Verified)
         {
-            ProviderChoiceText.Text = $"{name} · found, no CLI";
+            ProviderChoiceText.Text = $"{name} · unavailable";
         }
         else
         {
-            ProviderChoiceText.Text = $"{name} · {(detection.SignedIn ? "signed in" : "sign-in not confirmed")}";
+            ProviderChoiceText.Text = $"{name} · ready";
         }
     }
 
@@ -766,6 +881,14 @@ public partial class MainWindow : FluentWindow
             FixStatusText.Text = detection is null
                 ? "Provider is still being checked."
                 : $"{AiProviderService.DisplayName(SelectedKind)} is not runnable. {detection.Detail}";
+            return null;
+        }
+
+        if (!detection.Verified)
+        {
+            FixStatusText.Text = detection.Kind == AiProviderKind.Claude
+                ? "Claude Code is unavailable on this machine. The paid access is in Claude Desktop; use Freebuff."
+                : "Freebuff CLI is not signed in. Open Settings, copy the sign-in command, run it in a terminal, then detect again.";
             return null;
         }
 

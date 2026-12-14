@@ -44,6 +44,22 @@ tray menu has Show, Copy address, Copy token, Restart server and Quit. Windows
 App SDK toasts cover the first connected device, finished uploads, finished
 downloads and server errors.
 
+## Offscreen screenshots
+
+`Rigatools.exe` can render its pages without showing or activating a window. This is for visual checks and for CI. It creates an offscreen window, renders the page content to a PNG, and exits. It does not start the tray, the phone server or the dashboard.
+
+```powershell
+Rigatools.exe --screenshot <page> <output.png> [--width 1120] [--theme dark|light]
+Rigatools.exe --screenshot-all <folder> [--width 1120] [--theme dark|light]
+Rigatools.exe --screenshot-dashboard <output.png>
+```
+
+Pages: `home`, `fix`, `speed`, `control`, `client`, `settings`. The page screenshots land exactly at the output path. `--screenshot-all` writes `home.png`, `fix.png`, `speed.png`, `control.png`, `client.png` and `settings.png` in the folder.
+
+`--screenshot-dashboard` starts a short-lived dashboard on port 6868, uses a temporary token and a temporary Edge profile, and writes the authenticated 6868 page. Edge must be installed. It does not use the owner's real token.
+
+The window is placed offscreen with `ShowActivated=false` and `ShowInTaskbar=false`. No foreground window is taken. The screenshot page uses a fixed placeholder pairing token so a committed PNG never contains a real secret.
+
 ## Local dashboard
 
 While the window runs, the app serves `http://localhost:6868` and
@@ -66,7 +82,7 @@ The window is the normal way to run the server:
 When the server runs, the QR code holds the address the phone must use:
 
 ```
-rigatools://connect?host=100.104.216.25&port=6767&token=dcsxttrs5x5d6gjkogqvexun4x
+rigatools://connect?host=100.104.216.25&port=6767&token=<pairing token>
 ```
 
 - `host` is the address the server is bound to, IPv4 only. Loopback is never written because a phone cannot reach it.
