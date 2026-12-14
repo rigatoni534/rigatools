@@ -4,12 +4,13 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="Rigatools"
                  Icon="Assets/rigatools.ico"
-                 Width="980" Height="740"
-                 MinWidth="400" MinHeight="480"
+                 Width="1120" Height="820"
+                 MinWidth="900" MinHeight="650"
                  WindowStartupLocation="CenterScreen"
                  Background="{DynamicResource ApplicationBackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -31,105 +32,382 @@
             </ui:TitleBar.Header>
         </ui:TitleBar>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled"
-                      Padding="0,8,0,24">
-            <WrapPanel HorizontalAlignment="Center">
+        <Border Grid.Row="1" Margin="12,0,12,8" Padding="12"
+                CornerRadius="10"
+                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="180" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="AI provider" VerticalAlignment="Center"
+                           Margin="0,0,10,0" FontWeight="SemiBold" />
+                <ComboBox x:Name="ProviderCombo" Grid.Column="1"
+                          SelectionChanged="ProviderCombo_SelectionChanged">
+                    <ComboBoxItem Content="Claude Code" Tag="claude" />
+                    <ComboBoxItem Content="Freebuff Desktop" Tag="freebuff" />
+                </ComboBox>
+                <TextBox x:Name="ProviderPathBox" Grid.Column="2" Margin="8,0"
+                         VerticalContentAlignment="Center"
+                         ToolTip="Optional custom executable path for the selected provider." />
+                <ui:Button Grid.Column="3" Content="Browse" Click="ProviderBrowse_Click"
+                           Margin="0,0,8,0" />
+                <ui:Button Grid.Column="4" Content="Use provider" Click="ProviderApply_Click"
+                           Appearance="Primary" Margin="0,0,12,0" />
+                <TextBlock x:Name="ProviderChoiceText" Grid.Column="5"
+                           VerticalAlignment="Center" FontSize="12" Opacity="0.8" />
+            </Grid>
+        </Border>
 
-            <!-- Server -->
-            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                <StackPanel>
-                    <TextBlock Text="Server" FontSize="20" FontWeight="SemiBold" />
-                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                        <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#9A9A9A"
-                                 Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="StateText" Text="Stopped" VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBlock x:Name="AddressText" Text="Not running"
-                               Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <ui:Button x:Name="StartButton" Content="Start server" Appearance="Primary"
-                                   Click="StartServer_Click" Margin="0,0,8,0" />
-                        <ui:Button x:Name="StopButton" Content="Stop" IsEnabled="False"
-                                   Click="StopServer_Click" />
-                    </StackPanel>
-                    <TextBlock x:Name="StatusText" Margin="0,12,0,0" FontSize="12"
-                               Opacity="0.8" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <!-- Pairing -->
-            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                <StackPanel>
-                    <TextBlock Text="Pairing" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Token" Margin="0,10,0,4" Opacity="0.7" FontSize="12" />
-                    <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
-                             FontSize="14" VerticalContentAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <ui:Button Content="Copy" Click="CopyToken_Click" Margin="0,0,8,0" />
-                        <ui:Button Content="New token" Click="RotateToken_Click" />
-                    </StackPanel>
-                    <Image x:Name="QrImage" Width="180" Height="180" Margin="0,16,0,0"
-                           HorizontalAlignment="Center"
-                           RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                    <TextBlock Text="Scan this in the phone app. Treat it like a password."
-                               Margin="0,12,0,0" FontSize="12" Opacity="0.65"
-                               TextWrapping="Wrap" TextAlignment="Center" />
-                </StackPanel>
-            </Border>
-
-            <!-- Clients -->
-            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                <StackPanel>
-                    <TextBlock Text="Connected clients" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock x:Name="NoPeersText" Text="No clients yet."
-                               Margin="0,10,0,0" Opacity="0.6" />
-                    <ListView x:Name="PeerList" Margin="0,10,0,0" MaxHeight="220">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel Margin="0,4">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.65"
-                                               TextTrimming="CharacterEllipsis" />
+        <TabControl Grid.Row="2" Margin="12,0,12,12">
+            <!-- Home: unchanged server, pairing, clients and files cards. -->
+            <TabItem Header="Home">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,8,0,24">
+                    <WrapPanel HorizontalAlignment="Center">
+                        <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="Server" FontSize="20" FontWeight="SemiBold" />
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#9A9A9A"
+                                             Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="StateText" Text="Stopped" VerticalAlignment="Center" />
                                 </StackPanel>
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-                </StackPanel>
-            </Border>
+                                <TextBlock x:Name="AddressText" Text="Not running"
+                                           Margin="0,8,0,0" Opacity="0.75" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <ui:Button x:Name="StartButton" Content="Start server" Appearance="Primary"
+                                               Click="StartServer_Click" Margin="0,0,8,0" />
+                                    <ui:Button x:Name="StopButton" Content="Stop" IsEnabled="False"
+                                               Click="StopServer_Click" />
+                                </StackPanel>
+                                <TextBlock x:Name="StatusText" Margin="0,12,0,0" FontSize="12"
+                                           Opacity="0.8" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
 
-            <!-- Files -->
-            <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1">
-                <StackPanel>
-                    <TextBlock Text="Files" FontSize="20" FontWeight="SemiBold" />
-                    <TextBlock Text="Received files land here." Margin="0,10,0,4"
-                               Opacity="0.7" FontSize="12" />
-                    <TextBlock x:Name="FolderText" TextWrapping="Wrap" Opacity="0.9" />
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <ui:Button Content="Choose folder" Click="ChooseFolder_Click"
-                                   Margin="0,0,8,0" />
-                        <ui:Button Content="Open folder" Click="OpenFolder_Click" />
+                        <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="Pairing" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Text="Token" Margin="0,10,0,4" Opacity="0.7" FontSize="12" />
+                                <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
+                                         FontSize="14" VerticalContentAlignment="Center" />
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <ui:Button Content="Copy" Click="CopyToken_Click" Margin="0,0,8,0" />
+                                    <ui:Button Content="New token" Click="RotateToken_Click" />
+                                </StackPanel>
+                                <Image x:Name="QrImage" Width="180" Height="180" Margin="0,16,0,0"
+                                       HorizontalAlignment="Center"
+                                       RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                <TextBlock x:Name="PairingNoteText"
+                                           Text="Start the server, then scan this in the phone app."
+                                           Margin="0,12,0,0" FontSize="12" Opacity="0.65"
+                                           TextWrapping="Wrap" TextAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="Connected clients" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock x:Name="NoPeersText" Text="No clients yet."
+                                           Margin="0,10,0,0" Opacity="0.6" />
+                                <ListView x:Name="PeerList" Margin="0,10,0,0" MaxHeight="220">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,4">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.65"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Width="340" Margin="8" Padding="20" CornerRadius="12"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="Files" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Text="Received files land here." Margin="0,10,0,4"
+                                           Opacity="0.7" FontSize="12" />
+                                <TextBlock x:Name="FolderText" TextWrapping="Wrap" Opacity="0.9" />
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <ui:Button Content="Choose folder" Click="ChooseFolder_Click"
+                                               Margin="0,0,8,0" />
+                                    <ui:Button Content="Open folder" Click="OpenFolder_Click" />
+                                </StackPanel>
+                                <TextBlock Text="A client with the token can list and fetch these files."
+                                           Margin="0,12,0,0" FontSize="12" Opacity="0.65"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </WrapPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Fix issue">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Describe the issue" FontSize="18" FontWeight="SemiBold" />
+                    <TextBox x:Name="FixIssueBox" Grid.Row="1" Margin="0,8,0,10" Height="62"
+                             AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             Text="My computer is slow after I wake it from sleep, but only for a few minutes." />
+                    <TextBox x:Name="FixTranscriptBox" Grid.Row="2" IsReadOnly="True"
+                             AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             FontFamily="Consolas" FontSize="12" />
+                    <Expander Grid.Row="3" Header="Live provider output" IsExpanded="True" Margin="0,8,0,0">
+                        <TextBox x:Name="FixOutputBox" Height="90" IsReadOnly="True"
+                                 AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11" />
+                    </Expander>
+                    <Grid Grid.Row="4" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="FixReplyBox" VerticalContentAlignment="Center"
+                                 ToolTip="Reply to the conversation. Diagnosis stays read-only." />
+                        <ui:Button x:Name="FixSendButton" Grid.Column="1" Content="Send / reply"
+                                   Click="FixSend_Click" Margin="8,0,0,0" />
+                        <ui:Button x:Name="FixConfirmButton" Grid.Column="2" Content="Confirm changes"
+                                   Click="FixConfirm_Click" IsEnabled="False" Margin="8,0,0,0" />
+                        <ui:Button x:Name="FixCancelButton" Grid.Column="3" Content="Cancel"
+                                   Click="FixCancel_Click" IsEnabled="False" Margin="8,0,0,0" />
+                    </Grid>
+                    <TextBlock x:Name="FixStatusText" Grid.Row="5" Margin="0,6,0,0"
+                               FontSize="11" Opacity="0.8" TextWrapping="Wrap" />
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Speed up">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Processes" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock Text="Sorted by memory. Click a column header to sort by CPU or name. Only your clicks change a process."
+                                       FontSize="11" Opacity="0.7" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <ui:Button Grid.Column="1" Content="Refresh" Click="RefreshProcesses_Click" />
+                    </Grid>
+                    <DataGrid x:Name="ProcessGrid" Grid.Row="1" Margin="0,8,0,0"
+                              AutoGenerateColumns="False" IsReadOnly="True"
+                              SelectionMode="Single" SelectionChanged="ProcessGrid_SelectionChanged"
+                              GridLinesVisibility="Horizontal" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Process" Binding="{Binding Name}" Width="180" />
+                            <DataGridTextColumn Header="What it is" Binding="{Binding Description}" Width="*" />
+                            <DataGridTextColumn Header="CPU" Binding="{Binding CpuText}" Width="80" />
+                            <DataGridTextColumn Header="Memory" Binding="{Binding MemoryText}" Width="100" />
+                            <DataGridTextColumn Header="Safety" Binding="{Binding SafetyText}" Width="180" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock x:Name="SpeedSelectedText" Grid.Row="2" Margin="0,8,0,0"
+                               FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0">
+                        <ui:Button x:Name="EfficiencyButton" Content="Efficiency mode"
+                                   Click="Efficiency_Click" IsEnabled="False" Margin="0,0,8,0" />
+                        <ui:Button x:Name="BelowNormalButton" Content="Below normal priority"
+                                   Click="BelowNormal_Click" IsEnabled="False" Margin="0,0,8,0" />
+                        <ui:Button x:Name="IdleButton" Content="Idle priority"
+                                   Click="Idle_Click" IsEnabled="False" Margin="0,0,8,0" />
+                        <ui:Button x:Name="CloseProcessButton" Content="Close"
+                                   Click="CloseProcess_Click" IsEnabled="False" Margin="0,0,8,0" />
+                        <ui:Button x:Name="UndoProcessButton" Content="Undo last action"
+                                   Click="UndoProcess_Click" IsEnabled="False" />
                     </StackPanel>
-                    <TextBlock Text="A client with the token can list and fetch these files."
-                               Margin="0,12,0,0" FontSize="12" Opacity="0.65"
-                               TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
+                    <StackPanel Grid.Row="4" Margin="0,10,0,0">
+                        <TextBlock x:Name="SpeedEffectText" Text="No action yet."
+                                   FontSize="12" TextWrapping="Wrap" />
+                        <TextBox x:Name="SpeedLogBox" Height="54" Margin="0,6,0,0" IsReadOnly="True"
+                                 AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" FontSize="11" />
+                    </StackPanel>
+                </Grid>
+            </TabItem>
 
-            </WrapPanel>
-        </ScrollViewer>
+            <TabItem Header="Control computer">
+                <Grid Margin="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="MCP server" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock Text="Lets an MCP client drive this PC. Every call needs the same token as the file server."
+                                       TextWrapping="Wrap" FontSize="12" Opacity="0.75" Margin="0,6,0,0" />
+                            <TextBlock x:Name="McpServerStatusText" Margin="0,10,0,0"
+                                       TextWrapping="Wrap" FontSize="12" />
+                            <TextBlock x:Name="McpEndpointText" Margin="0,6,0,0"
+                                       FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" />
+                            <TextBlock Text="Enabled tools" Margin="0,16,0,4" FontWeight="SemiBold" />
+                            <TextBlock x:Name="McpToolsText" TextWrapping="Wrap" FontSize="12" />
+                            <TextBlock Text="Settings" Margin="0,16,0,4" FontWeight="SemiBold" />
+                            <TextBlock Text="Change server and command settings on the Settings page."
+                                       FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="MCP client" FontSize="18" FontWeight="SemiBold" />
+                            <TextBlock Text="Connect to one of your MCP servers, list its tools, and call one."
+                                       TextWrapping="Wrap" FontSize="12" Opacity="0.75" Margin="0,6,0,0" />
+                            <TextBlock Text="Server command" Margin="0,10,0,4" FontSize="12" Opacity="0.7" />
+                            <TextBox x:Name="McpCommandBox" FontFamily="Consolas"
+                                     Text="npx -y @modelcontextprotocol/server-everything" />
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <ui:Button x:Name="McpConnectButton" Content="Connect"
+                                           Click="McpConnect_Click" Margin="0,0,8,0" />
+                                <ui:Button Content="Disconnect" Click="McpDisconnect_Click" />
+                            </StackPanel>
+                            <TextBlock x:Name="McpClientStatusText" Margin="0,8,0,0"
+                                       FontSize="12" TextWrapping="Wrap" />
+                            <TextBlock Text="Tool" Margin="0,12,0,4" FontSize="12" Opacity="0.7" />
+                            <ComboBox x:Name="McpToolCombo" />
+                            <TextBlock Text="Arguments (JSON)" Margin="0,8,0,4" FontSize="12" Opacity="0.7" />
+                            <TextBox x:Name="McpArgsBox" Text="{}" FontFamily="Consolas" />
+                            <ui:Button Content="Call tool" Click="McpCall_Click" Margin="0,8,0,0" />
+                            <TextBox x:Name="McpResultBox" Height="140" Margin="0,8,0,0" IsReadOnly="True"
+                                     AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Client">
+                <Grid Margin="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="180" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="140" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ClientAddressBox" Text="http://127.0.0.1:6767"
+                                 VerticalContentAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox x:Name="ClientTokenBox" Grid.Column="1" Margin="0,0,8,0"
+                                 VerticalContentAlignment="Center" ToolTip="Server token" />
+                        <TextBox x:Name="ClientNameBox" Grid.Column="2" Text="Rigatools desktop"
+                                 Margin="0,0,8,0" VerticalContentAlignment="Center" />
+                        <StackPanel Grid.Column="3" Orientation="Horizontal">
+                            <ui:Button x:Name="ClientConnectButton" Content="Connect"
+                                       Click="ClientConnect_Click" Margin="0,0,8,0" />
+                            <ui:Button Content="Disconnect" Click="ClientDisconnect_Click" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="ClientStatusText" Grid.Row="1" Margin="0,8,0,0"
+                               FontSize="12" TextWrapping="Wrap" Text="Not connected." />
+                    <Grid Grid.Row="2" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <GroupBox Header="Conversation">
+                            <ListBox x:Name="ClientMessagesList" />
+                        </GroupBox>
+                        <GroupBox Grid.Column="1" Header="Transfers" Margin="8,0,0,0">
+                            <ListBox x:Name="ClientTransfersList" />
+                        </GroupBox>
+                    </Grid>
+                    <Grid Grid.Row="3" Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ClientMessageBox" VerticalContentAlignment="Center" />
+                        <ui:Button Grid.Column="1" Content="Send message" Click="ClientSend_Click"
+                                   Margin="8,0,0,0" />
+                    </Grid>
+                    <Border Grid.Row="4" Margin="0,10,0,0" Padding="12" CornerRadius="8"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Voice call and screen share are not built yet."
+                                       VerticalAlignment="Center" FontSize="12" Opacity="0.8"
+                                       Margin="0,0,12,0" />
+                            <ui:Button Content="Voice call (not built)" IsEnabled="False" Margin="0,0,8,0" />
+                            <ui:Button Content="Screen share (not built)" IsEnabled="False" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Settings">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12">
+                        <TextBlock Text="Provider detection" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock x:Name="ClaudeStatusText" Margin="0,8,0,0" TextWrapping="Wrap" />
+                        <TextBlock x:Name="FreebuffStatusText" Margin="0,4,0,0" TextWrapping="Wrap" />
+                        <ui:Button Content="Detect again" Click="RefreshDetection_Click" Margin="0,8,0,0" />
+                        <TextBlock Text="Working directory" Margin="0,18,0,4" FontWeight="SemiBold" />
+                        <TextBox x:Name="WorkingDirectoryBox" FontFamily="Consolas" />
+                        <TextBlock Text="The provider child process runs here. Default is your user folder."
+                                   FontSize="11" Opacity="0.7" Margin="0,4,0,0" />
+                        <ui:Button Content="Save provider settings" Click="SaveAiSettings_Click"
+                                   Margin="0,8,0,0" Appearance="Primary" />
+                        <TextBlock Text="MCP server settings" FontSize="18" FontWeight="SemiBold"
+                                   Margin="0,22,0,0" />
+                        <CheckBox x:Name="McpServerEnabledCheck" Content="Serve /mcp on the dashboard port"
+                                  Margin="0,8,0,0" />
+                        <CheckBox x:Name="McpCommandEnabledCheck"
+                                  Content="Allow run_command (off by default)" Margin="0,6,0,0" />
+                        <TextBlock Text="run_command runs in cmd.exe and is limited to 15 seconds. Leave it off unless you need it."
+                                   FontSize="11" Opacity="0.7" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <ui:Button Content="Save MCP settings" Click="SaveMcpSettings_Click" Margin="0,8,0,0" />
+                        <TextBlock Text="Enabled tool list" Margin="0,18,0,4" FontWeight="SemiBold" />
+                        <TextBlock x:Name="McpSettingsListText" TextWrapping="Wrap" FontSize="12" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
     </Grid>
 </ui:FluentWindow>

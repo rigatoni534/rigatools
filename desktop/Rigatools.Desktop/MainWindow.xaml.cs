@@ -2,12 +2,16 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
+using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using QRCoder;
 using Rigatools.Core.Server;
+using Rigatools.Desktop.Ai;
 using Wpf.Ui.Controls;
 using Brush = System.Windows.Media.Brush;
 using MediaColor = System.Windows.Media.Color;
@@ -22,6 +26,16 @@ public partial class MainWindow : FluentWindow
     private readonly TokenStore _tokenStore = new();
     private readonly ILoggerFactory _loggerFactory = LoggerFactory.Create(builder => builder.SetMinimumLevel(LogLevel.Information));
     private readonly NotificationService _notifications;
+    private readonly AiSettings _aiSettings = AiSettings.Load();
+    private readonly AiProviderService _ai;
+    private readonly ProcessControlService _processes = new();
+    private readonly McpControlService _mcp;
+    private readonly McpClientService _mcpClient;
+    private readonly DesktopClientService _desktopClient;
+    private readonly DispatcherTimer _processTimer;
+    private readonly List<ProcessRow> _processRows = [];
+    private readonly List<string> _clientMessages = [];
+    private readonly List<ChatTurn> _fixTurns = [];
 
     private string _token;
     private RigatoolsServer? _server;
@@ -32,12 +46,36 @@ public partial class MainWindow : FluentWindow
     private bool _closing;
     private bool _quitting;
     private bool _firstPeerNotified;
+    private bool _uiReady;
+    private bool _processRefreshBusy;
+    private bool _fixBusy;
+    private bool _fixFirstTurn;
+    private bool _fixHasDiagnosis;
+    private bool _fixApproved;
+    private string _fixIssue = "";
+    private string _fixDiagnosis = "";
+    private CancellationTokenSource? _fixCancellation;
+    private ProviderDetection? _claudeDetection;
+    private ProviderDetection? _freebuffDetection;
+    private ProcessRow? _selectedProcess;
+    private Guid? _lastProcessAction;
 
     public MainWindow()
     {
         InitializeComponent();
 
         _notifications = new NotificationService(_loggerFactory);
+        _ai = new AiProviderService(_loggerFactory);
+        _mcp = new McpControlService(_loggerFactory);
+        _mcpClient = new McpClientService(_loggerFactory);
+        _desktopClient = new DesktopClientService(_loggerFactory);
+        _processTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _processTimer.Tick += (_, _) => RefreshProcessList();
+
+        _desktopClient.StatusChanged += message => Dispatcher.BeginInvoke(() => ClientStatusText.Text = message);
+        _desktopClient.MessageReceived += message => Dispatcher.BeginInvoke(() => AddClientMessage(message));
+        _desktopClient.FilesChanged += () => Dispatcher.BeginInvoke(RefreshClientTransfers);
+
         _token = _tokenStore.LoadOrCreate();
         RefreshPairing();
 
@@ -56,6 +94,17 @@ public partial class MainWindow : FluentWindow
         _tray.QuitRequested += (_, _) => Dispatcher.BeginInvoke(QuitFromTray);
         UpdateTrayTooltip();
 
+        ClientTokenBox.Text = _token;
+        WorkingDirectoryBox.Text = _aiSettings.WorkingDirectory;
+        McpServerEnabledCheck.IsChecked = _mcp.Settings.ServerEnabled;
+        McpCommandEnabledCheck.IsChecked = _mcp.Settings.CommandEnabled;
+        _uiReady = true;
+        ProviderCombo.SelectedIndex = _aiSettings.SelectedKind == AiProviderKind.Claude ? 0 : 1;
+        ProviderPathBox.Text = CustomPath(SelectedKind);
+        ProviderChoiceText.Text = $"{AiProviderService.DisplayName(SelectedKind)} · checking…";
+        RefreshProviderSummary();
+        RefreshMcpUi();
+        _ = DetectProvidersAsync();
         Loaded += MainWindow_Loaded;
     }
 
@@ -69,14 +118,18 @@ public partial class MainWindow : FluentWindow
 
         try
         {
-            _dashboard = new DashboardHost(() => _server, () => _token, _loggerFactory);
+            _dashboard = new DashboardHost(() => _server, () => _token, _loggerFactory, _mcp);
             await _dashboard.StartAsync();
+            RefreshMcpUi();
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             StatusText.Text = $"Dashboard: {ex.Message}";
             _notifications.Show("Dashboard error", ex.Message);
         }
+
+        RefreshProcessList();
+        _processTimer.Start();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -96,6 +149,8 @@ public partial class MainWindow : FluentWindow
     {
         base.OnClosed(e);
         _closing = true;
+        _processTimer.Stop();
+        _fixCancellation?.Cancel();
 
         if (_server is { } server)
         {
@@ -110,11 +165,15 @@ public partial class MainWindow : FluentWindow
             _dashboard = null;
         }
 
+        await _mcpClient.DisposeAsync();
+        await _desktopClient.DisposeAsync();
         _tray?.Dispose();
         _tray = null;
         _loggerFactory.Dispose();
         System.Windows.Application.Current.Shutdown();
     }
+
+    // ---------- Home / server ----------
 
     private async void StartServer_Click(object sender, RoutedEventArgs e) => await StartServerAsync();
 
@@ -160,6 +219,8 @@ public partial class MainWindow : FluentWindow
             StartButton.IsEnabled = false;
             StopButton.IsEnabled = true;
             RefreshPeers();
+            RefreshMcpUi();
+            RefreshPairing();
         }
         catch (Exception ex) when (ex is BindRejectedException or IOException or UnauthorizedAccessException
                                        or InvalidOperationException or ArgumentException or NotSupportedException)
@@ -205,6 +266,7 @@ public partial class MainWindow : FluentWindow
 
         _firstPeerNotified = false;
         ShowStopped("Server stopped.");
+        RefreshMcpUi();
         UpdateTrayTooltip();
         SetBusy(false);
     }
@@ -232,6 +294,7 @@ public partial class MainWindow : FluentWindow
 
             _token = _tokenStore.Rotate();
             RefreshPairing();
+            ClientTokenBox.Text = _token;
             _firstPeerNotified = false;
             StatusText.Text = wasRunning
                 ? "New token. Clients were disconnected; start the server again."
@@ -381,7 +444,20 @@ public partial class MainWindow : FluentWindow
     private void RefreshPairing()
     {
         TokenBox.Text = _token;
-        QrImage.Source = CreateQrImage(_token);
+
+        // The QR carries the address the phone must use. A stopped server or a loopback bind
+        // has no address a phone can reach, so the code then holds the port and the token only.
+        var server = _server;
+        var host = server is { IsRunning: true } &&
+                   server.Bind.Address.AddressFamily == AddressFamily.InterNetwork
+            ? server.Bind.Address.ToString()
+            : null;
+        var port = server?.BoundPort ?? PairingPayload.DefaultPort;
+
+        QrImage.Source = CreateQrImage(PairingPayload.Build(host, port, _token));
+        PairingNoteText.Text = host is null
+            ? "Start the server, then scan this in the phone app. The code gets the address when the server runs."
+            : $"Scan this in the phone app. It holds {host}:{port} and the token.";
     }
 
     private void ShowStopped(string status)
@@ -394,6 +470,7 @@ public partial class MainWindow : FluentWindow
         StopButton.IsEnabled = false;
         PeerList.ItemsSource = null;
         NoPeersText.Visibility = Visibility.Visible;
+        RefreshPairing();
     }
 
     private void SetBusy(bool busy)
@@ -535,6 +612,696 @@ public partial class MainWindow : FluentWindow
         {
             return null;
         }
+    }
+
+    // ---------- AI provider ----------
+
+    private AiProviderKind SelectedKind =>
+        (ProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string == "freebuff"
+            ? AiProviderKind.Freebuff
+            : AiProviderKind.Claude;
+
+    private string CustomPath(AiProviderKind kind) =>
+        _aiSettings.CustomPaths.TryGetValue(kind == AiProviderKind.Claude ? "claude" : "freebuff", out var path)
+            ? path
+            : "";
+
+    private void ProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady)
+        {
+            return;
+        }
+
+        ProviderPathBox.Text = CustomPath(SelectedKind);
+        RefreshProviderSummary();
+        _ = DetectProvidersAsync();
+    }
+
+    private void ProviderBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = $"Choose the {AiProviderService.DisplayName(SelectedKind)} executable",
+            Filter = "Executable files (*.exe;*.cmd;*.bat)|*.exe;*.cmd;*.bat|All files (*.*)|*.*",
+            CheckFileExists = true,
+        };
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            ProviderPathBox.Text = dialog.FileName;
+        }
+    }
+
+    private async void ProviderApply_Click(object sender, RoutedEventArgs e)
+    {
+        var working = WorkingDirectoryBox.Text.Trim();
+        if (working.Length == 0 || !Directory.Exists(working))
+        {
+            ProviderChoiceText.Text = "Working directory does not exist.";
+            return;
+        }
+
+        _aiSettings.Provider = SelectedKind == AiProviderKind.Claude ? "claude" : "freebuff";
+        _aiSettings.WorkingDirectory = working;
+        var custom = ProviderPathBox.Text.Trim();
+        if (custom.Length == 0)
+        {
+            _aiSettings.CustomPaths.Remove(KeyFor(SelectedKind));
+        }
+        else if (File.Exists(custom))
+        {
+            _aiSettings.CustomPaths[KeyFor(SelectedKind)] = custom;
+        }
+        else
+        {
+            ProviderChoiceText.Text = "That custom path does not exist.";
+            return;
+        }
+
+        _aiSettings.Save();
+        await DetectProvidersAsync();
+        ProviderChoiceText.Text = $"{AiProviderService.DisplayName(SelectedKind)} · saved";
+    }
+
+    private async void SaveAiSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var working = WorkingDirectoryBox.Text.Trim();
+        if (!Directory.Exists(working))
+        {
+            ProviderChoiceText.Text = "Working directory does not exist.";
+            return;
+        }
+
+        _aiSettings.WorkingDirectory = working;
+        _aiSettings.Save();
+        await DetectProvidersAsync();
+        ProviderChoiceText.Text = "Provider settings saved.";
+    }
+
+    private async void RefreshDetection_Click(object sender, RoutedEventArgs e) => await DetectProvidersAsync();
+
+    private async Task DetectProvidersAsync()
+    {
+        try
+        {
+            ClaudeStatusText.Text = "Claude Code: checking…";
+            FreebuffStatusText.Text = "Freebuff Desktop: checking…";
+            var claudeTask = _ai.DetectAsync(AiProviderKind.Claude, CustomPath(AiProviderKind.Claude));
+            var freebuffTask = _ai.DetectAsync(AiProviderKind.Freebuff, CustomPath(AiProviderKind.Freebuff));
+            var detections = await Task.WhenAll(claudeTask, freebuffTask);
+            _claudeDetection = detections[0];
+            _freebuffDetection = detections[1];
+            ClaudeStatusText.Text = $"Claude Code: {_claudeDetection.Detail}";
+            FreebuffStatusText.Text = $"Freebuff Desktop: {_freebuffDetection.Detail}";
+            RefreshProviderSummary();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            ProviderChoiceText.Text = $"Provider check failed: {ex.Message}";
+        }
+    }
+
+    private void RefreshProviderSummary()
+    {
+        if (!_uiReady)
+        {
+            return;
+        }
+
+        var detection = SelectedKind == AiProviderKind.Claude ? _claudeDetection : _freebuffDetection;
+        if (detection is null)
+        {
+            ProviderChoiceText.Text = $"{AiProviderService.DisplayName(SelectedKind)} · checking…";
+            return;
+        }
+
+        var name = AiProviderService.DisplayName(SelectedKind);
+        if (!detection.Found)
+        {
+            ProviderChoiceText.Text = $"{name} · not found";
+        }
+        else if (!detection.Runnable)
+        {
+            ProviderChoiceText.Text = $"{name} · found, no CLI";
+        }
+        else
+        {
+            ProviderChoiceText.Text = $"{name} · {(detection.SignedIn ? "signed in" : "sign-in not confirmed")}";
+        }
+    }
+
+    private static string KeyFor(AiProviderKind kind) => kind == AiProviderKind.Claude ? "claude" : "freebuff";
+
+    private string WorkingDirectory =>
+        Directory.Exists(WorkingDirectoryBox.Text.Trim())
+            ? WorkingDirectoryBox.Text.Trim()
+            : _aiSettings.WorkingDirectory;
+
+    private async Task<ProviderTurnResult?> RunProviderTurnAsync(string prompt, bool allowChanges, string kind)
+    {
+        var detection = SelectedKind == AiProviderKind.Claude ? _claudeDetection : _freebuffDetection;
+        if (detection is null || !detection.Found || !detection.Runnable || detection.Executable is null)
+        {
+            FixStatusText.Text = detection is null
+                ? "Provider is still being checked."
+                : $"{AiProviderService.DisplayName(SelectedKind)} is not runnable. {detection.Detail}";
+            return null;
+        }
+
+        var working = WorkingDirectory;
+        if (!Directory.Exists(working))
+        {
+            FixStatusText.Text = "The working directory does not exist.";
+            return null;
+        }
+
+        _fixBusy = true;
+        FixSendButton.IsEnabled = false;
+        FixConfirmButton.IsEnabled = false;
+        FixCancelButton.IsEnabled = true;
+        FixOutputBox.Clear();
+        FixStatusText.Text = $"Running {detection.DisplayName} in {working}…";
+        _fixCancellation = new CancellationTokenSource();
+
+        try
+        {
+            var result = await _ai.RunAsync(
+                SelectedKind,
+                detection.Executable,
+                working,
+                prompt,
+                allowChanges,
+                line => Dispatcher.BeginInvoke(() =>
+                {
+                    FixOutputBox.AppendText(line + Environment.NewLine);
+                    FixOutputBox.ScrollToEnd();
+                }),
+                _fixCancellation.Token);
+            _dashboard?.RecordAiRun(
+                detection.DisplayName,
+                kind,
+                result.Cancelled ? "cancelled" : result.Error is null && result.ExitCode == 0 ? "completed" : "failed",
+                MakeSummary(result.Output, result.Error));
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            FixStatusText.Text = $"Provider error: {ex.Message}";
+            _dashboard?.RecordAiRun(detection.DisplayName, kind, "failed", ex.Message);
+            return null;
+        }
+        finally
+        {
+            _fixBusy = false;
+            _fixCancellation?.Dispose();
+            _fixCancellation = null;
+            FixSendButton.IsEnabled = true;
+            FixCancelButton.IsEnabled = false;
+            FixConfirmButton.IsEnabled = _fixHasDiagnosis && !_fixApproved;
+            RefreshProviderSummary();
+        }
+    }
+
+    private async void FixSend_Click(object sender, RoutedEventArgs e)
+    {
+        if (_fixBusy)
+        {
+            return;
+        }
+
+        var first = !_fixFirstTurn;
+        var text = first ? FixIssueBox.Text.Trim() : FixReplyBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            FixStatusText.Text = first ? "Describe the issue first." : "Type a reply first.";
+            return;
+        }
+
+        if (first)
+        {
+            _fixIssue = text;
+            _fixFirstTurn = true;
+            FixIssueBox.IsReadOnly = true;
+            AppendTranscript("You", text);
+        }
+        else
+        {
+            AppendTranscript("You", text);
+            FixReplyBox.Clear();
+        }
+
+        _fixTurns.Add(new ChatTurn("User", text));
+        var prompt = BuildFixPrompt(text, first, approved: false);
+        var result = await RunProviderTurnAsync(prompt, allowChanges: false, "diagnosis");
+        if (result is null)
+        {
+            return;
+        }
+
+        if (result.Cancelled)
+        {
+            FixStatusText.Text = "Cancelled.";
+            return;
+        }
+
+        if (result.Error is not null || result.ExitCode != 0)
+        {
+            FixStatusText.Text = $"Provider failed: {result.Error ?? $"exit code {result.ExitCode}"}";
+            return;
+        }
+
+        var output = result.Output.Trim();
+        _fixTurns.Add(new ChatTurn("Assistant", output));
+        AppendTranscript("Assistant", output);
+        _fixHasDiagnosis = true;
+        _fixDiagnosis = output;
+        FixConfirmButton.IsEnabled = !_fixApproved;
+        FixStatusText.Text = "Read-only diagnosis complete. Review it, then confirm changes only if you want the provider to edit files.";
+    }
+
+    private async void FixConfirm_Click(object sender, RoutedEventArgs e)
+    {
+        if (_fixBusy || !_fixHasDiagnosis)
+        {
+            return;
+        }
+
+        var prompt = BuildFixPrompt(
+            "I confirm that the provider may make the smallest safe machine changes for this issue.",
+            first: false,
+            approved: true);
+        AppendTranscript("You", "I confirm machine changes.");
+        _fixTurns.Add(new ChatTurn("User", "I confirm machine changes."));
+        FixStatusText.Text = $"Confirmed. The provider may edit files in {WorkingDirectory}. No shell command approval is offered by this page.";
+        var result = await RunProviderTurnAsync(prompt, allowChanges: true, "fix");
+        if (result is null)
+        {
+            return;
+        }
+
+        if (result.Cancelled)
+        {
+            FixStatusText.Text = "Change run cancelled.";
+            return;
+        }
+
+        if (result.Error is not null || result.ExitCode != 0)
+        {
+            FixStatusText.Text = $"Change run failed: {result.Error ?? $"exit code {result.ExitCode}"}";
+            return;
+        }
+
+        var output = result.Output.Trim();
+        _fixTurns.Add(new ChatTurn("Assistant", output));
+        AppendTranscript("Assistant", output);
+        _fixApproved = true;
+        FixConfirmButton.IsEnabled = false;
+        FixStatusText.Text = "Change run finished. Review the transcript above.";
+    }
+
+    private void FixCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _fixCancellation?.Cancel();
+        FixStatusText.Text = "Cancelling…";
+    }
+
+    private string BuildFixPrompt(string text, bool first, bool approved)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("You are helping the owner of a Windows computer through Rigatools.");
+        builder.AppendLine($"Issue: {_fixIssue}");
+        if (!first && _fixTurns.Count > 0)
+        {
+            builder.AppendLine("Conversation so far:");
+            foreach (var turn in _fixTurns)
+            {
+                builder.AppendLine($"{turn.Role}: {turn.Text}");
+            }
+        }
+
+        builder.AppendLine(first ? "The owner says:" : "The owner replies:");
+        builder.AppendLine(text);
+        if (approved)
+        {
+            builder.AppendLine("The owner explicitly confirmed machine changes. Make the smallest safe file edits or configuration changes. State exactly which files or settings you touch. Do not install software, change Windows services, delete data, or run destructive commands.");
+        }
+        else
+        {
+            builder.AppendLine("This is a READ-ONLY diagnosis. Do not change files, settings, services, installed apps, the registry, or running processes. Do not run commands that change the machine. Explain the likely cause and safe next steps. Mark any step that would change the machine with the word CHANGE.");
+        }
+
+        return builder.ToString();
+    }
+
+    private void AppendTranscript(string role, string text)
+    {
+        FixTranscriptBox.AppendText($"{role}: {text}{Environment.NewLine}{Environment.NewLine}");
+        FixTranscriptBox.ScrollToEnd();
+    }
+
+    private static string MakeSummary(string output, string? error)
+    {
+        var text = error ?? output.ReplaceLineEndings(" ").Trim();
+        return text.Length <= 180 ? text : text[..180] + "…";
+    }
+
+    // ---------- Speed up ----------
+
+    private void RefreshProcesses_Click(object sender, RoutedEventArgs e) => RefreshProcessList();
+
+    private void RefreshProcessList()
+    {
+        if (!_uiReady || _processRefreshBusy || _closing)
+        {
+            return;
+        }
+
+        _processRefreshBusy = true;
+        var selectedPid = _selectedProcess?.Sample.Pid;
+        var selectedStart = _selectedProcess?.Sample.StartTime;
+        try
+        {
+            _processRows.Clear();
+            _processRows.AddRange(_processes.Snapshot()
+                .OrderByDescending(process => process.WorkingSet)
+                .Select(process => new ProcessRow(process)));
+            ProcessGrid.ItemsSource = null;
+            ProcessGrid.ItemsSource = _processRows;
+
+            if (selectedPid is { } pid)
+            {
+                var row = _processRows.FirstOrDefault(candidate =>
+                    candidate.Sample.Pid == pid && candidate.Sample.StartTime == selectedStart);
+                ProcessGrid.SelectedItem = row;
+            }
+        }
+        finally
+        {
+            _processRefreshBusy = false;
+        }
+    }
+
+    private void ProcessGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedProcess = ProcessGrid.SelectedItem as ProcessRow;
+        var row = _selectedProcess;
+        if (row is null)
+        {
+            SpeedSelectedText.Text = "Select a process to act on it.";
+            SetProcessButtons(false);
+            return;
+        }
+
+        SpeedSelectedText.Text = $"{row.Sample.Name} · PID {row.Sample.Pid} · {row.Description} · {row.Sample.Path}";
+        SetProcessButtons(!row.Sample.Protected);
+    }
+
+    private void SetProcessButtons(bool enabled)
+    {
+        EfficiencyButton.IsEnabled = enabled;
+        BelowNormalButton.IsEnabled = enabled;
+        IdleButton.IsEnabled = enabled;
+        CloseProcessButton.IsEnabled = enabled;
+        UndoProcessButton.IsEnabled = _lastProcessAction is not null;
+    }
+
+    private void Efficiency_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProcess is not { } row)
+        {
+            return;
+        }
+
+        ApplyProcessAction(row, _processes.ApplyEfficiency(row.Sample.Pid, row.Sample.StartTime));
+    }
+
+    private void BelowNormal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProcess is not { } row)
+        {
+            return;
+        }
+
+        ApplyProcessAction(row, _processes.ApplyPriority(row.Sample.Pid, row.Sample.StartTime, ProcessPriority.BelowNormal));
+    }
+
+    private void Idle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProcess is not { } row)
+        {
+            return;
+        }
+
+        ApplyProcessAction(row, _processes.ApplyPriority(row.Sample.Pid, row.Sample.StartTime, ProcessPriority.Idle));
+    }
+
+    private void CloseProcess_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedProcess is not { } row || row.Sample.Protected)
+        {
+            return;
+        }
+
+        if (System.Windows.MessageBox.Show(
+                this,
+                $"Ask {row.Sample.Name} (PID {row.Sample.Pid}) to close? Windows may ask the app to save work.",
+                "Close process",
+                System.Windows.MessageBoxButton.YesNo,
+                System.Windows.MessageBoxImage.Question) != System.Windows.MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        ApplyProcessAction(row, _processes.Close(row.Sample.Pid, row.Sample.StartTime));
+    }
+
+    private async void UndoProcess_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastProcessAction is not { } id)
+        {
+            return;
+        }
+
+        var result = _processes.Undo(id);
+        _lastProcessAction = null;
+        UndoProcessButton.IsEnabled = false;
+        SpeedEffectText.Text = result.Message;
+        SpeedLogBox.AppendText($"{DateTime.Now:HH:mm:ss} Undo: {result.Message}{Environment.NewLine}");
+        SpeedLogBox.ScrollToEnd();
+        _dashboard?.RecordProcessAction(result.Name, "Undo", result.After, result.CanUndo ? "applied" : "rejected");
+        await MeasureEffectAsync(result);
+    }
+
+    private void ApplyProcessAction(ProcessRow row, ProcessActionResult result)
+    {
+        SpeedLogBox.AppendText($"{DateTime.Now:HH:mm:ss} {result.Action} · {row.Sample.Name}: {result.Message}{Environment.NewLine}");
+        SpeedLogBox.ScrollToEnd();
+        SpeedEffectText.Text = $"Applied: {result.Message} Measuring the change in 3 seconds…";
+        _lastProcessAction = result.CanUndo ? result.Id : null;
+        UndoProcessButton.IsEnabled = _lastProcessAction is not null;
+        _dashboard?.RecordProcessAction(
+            row.Sample.Name,
+            result.Action,
+            $"{result.Before} → {result.After}",
+            result.CanUndo ? "applied" : "info");
+        _ = MeasureEffectAsync(result, row.Sample);
+    }
+
+    private async Task MeasureEffectAsync(ProcessActionResult result, ProcessSample? before = null)
+    {
+        await Task.Delay(3000);
+        if (_closing)
+        {
+            return;
+        }
+
+        var after = _processes.Snapshot()
+            .FirstOrDefault(process => process.Pid == result.Pid &&
+                                       (before is null || process.StartTime == before.StartTime));
+        var text = after is null
+            ? $"{result.Message} Measured after 3 s: the process exited."
+            : before is null
+                ? $"{result.Message} Measured after 3 s: CPU {after.CpuPercent:0.0}%, memory {FormatSize(after.WorkingSet)}."
+                : $"{result.Message} Measured after 3 s: CPU {before.CpuPercent:0.0}% → {after.CpuPercent:0.0}%, memory {FormatSize(before.WorkingSet)} → {FormatSize(after.WorkingSet)}.";
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => SpeedEffectText.Text = text);
+        }
+        else
+        {
+            SpeedEffectText.Text = text;
+        }
+
+        _dashboard?.RecordProcessAction(result.Name, result.Action, text, "measured");
+    }
+
+    // ---------- MCP ----------
+
+    private void RefreshMcpUi()
+    {
+        var serverPossible = _dashboard is not null;
+        McpServerStatusText.Text = !serverPossible
+            ? "Dashboard is not running. Start the app again."
+            : _mcp.Settings.ServerEnabled
+                ? "Enabled. The endpoint requires the Rigatools token."
+                : "Disabled in Settings.";
+        McpEndpointText.Text = _dashboard?.LocalUrl is { } url
+            ? $"{url.TrimEnd('/')}/mcp"
+            : "http://127.0.0.1:6868/mcp";
+        McpServerEnabledCheck.IsChecked = _mcp.Settings.ServerEnabled;
+        McpCommandEnabledCheck.IsChecked = _mcp.Settings.CommandEnabled;
+
+        var lines = _mcp.Tools.Select(tool =>
+        {
+            var enabled = tool.Name != "run_command" || _mcp.Settings.CommandEnabled;
+            return $"{tool.Name}: {(enabled ? "enabled" : "disabled")} — {tool.Description}";
+        });
+        var text = string.Join(Environment.NewLine, lines);
+        McpToolsText.Text = text;
+        McpSettingsListText.Text = text;
+    }
+
+    private void SaveMcpSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _mcp.Settings.ServerEnabled = McpServerEnabledCheck.IsChecked == true;
+        _mcp.Settings.CommandEnabled = McpCommandEnabledCheck.IsChecked == true;
+        _mcp.Settings.Save();
+        RefreshMcpUi();
+        McpServerStatusText.Text = _mcp.Settings.ServerEnabled
+            ? "Saved. /mcp accepts the same token as the file server."
+            : "Saved. /mcp will refuse requests until re-enabled.";
+    }
+
+    private async void McpConnect_Click(object sender, RoutedEventArgs e)
+    {
+        McpConnectButton.IsEnabled = false;
+        McpClientStatusText.Text = "Starting the MCP server command…";
+        try
+        {
+            await _mcpClient.ConnectAsync(McpCommandBox.Text.Trim());
+            McpToolCombo.ItemsSource = _mcpClient.Tools.Select(tool => tool.Name).ToList();
+            McpClientStatusText.Text = $"Connected. {_mcpClient.Tools.Count} tools available.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException
+                                       or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            McpClientStatusText.Text = $"MCP client error: {ex.Message}";
+        }
+        finally
+        {
+            McpConnectButton.IsEnabled = true;
+        }
+    }
+
+    private async void McpDisconnect_Click(object sender, RoutedEventArgs e)
+    {
+        await _mcpClient.DisconnectAsync();
+        McpToolCombo.ItemsSource = null;
+        McpClientStatusText.Text = "Disconnected.";
+    }
+
+    private async void McpCall_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_mcpClient.IsConnected || McpToolCombo.SelectedItem is not string name)
+        {
+            McpClientStatusText.Text = "Connect and choose a tool first.";
+            return;
+        }
+
+        McpResultBox.Text = "Calling…";
+        try
+        {
+            McpResultBox.Text = await _mcpClient.CallToolAsync(name, McpArgsBox.Text);
+            McpClientStatusText.Text = $"Called {name}.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException
+                                       or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            McpResultBox.Text = ex.Message;
+            McpClientStatusText.Text = "The tool call failed.";
+        }
+    }
+
+    // ---------- Desktop client ----------
+
+    private async void ClientConnect_Click(object sender, RoutedEventArgs e)
+    {
+        ClientConnectButton.IsEnabled = false;
+        ClientStatusText.Text = "Connecting…";
+        try
+        {
+            await _desktopClient.ConnectAsync(
+                ClientAddressBox.Text.Trim(),
+                ClientTokenBox.Text.Trim(),
+                ClientNameBox.Text.Trim());
+            ClientStatusText.Text = "Connected. Send a message or view the file list.";
+            RefreshClientTransfers();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException
+                                       or UnauthorizedAccessException or System.Net.WebSockets.WebSocketException
+                                       or System.Net.Http.HttpRequestException)
+        {
+            ClientStatusText.Text = $"Client error: {ex.Message}";
+        }
+        finally
+        {
+            ClientConnectButton.IsEnabled = true;
+        }
+    }
+
+    private async void ClientDisconnect_Click(object sender, RoutedEventArgs e)
+    {
+        await _desktopClient.DisconnectAsync();
+        ClientStatusText.Text = "Disconnected.";
+        ClientTransfersList.ItemsSource = null;
+    }
+
+    private async void ClientSend_Click(object sender, RoutedEventArgs e)
+    {
+        var text = ClientMessageBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _desktopClient.SendMessageAsync(text);
+            AddClientMessage($"You: {text}");
+            ClientMessageBox.Clear();
+            ClientStatusText.Text = "Message sent.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException
+                                       or System.Net.WebSockets.WebSocketException)
+        {
+            ClientStatusText.Text = $"Send failed: {ex.Message}";
+        }
+    }
+
+    private void AddClientMessage(string message)
+    {
+        _clientMessages.Add($"{DateTime.Now:HH:mm:ss}  {message}");
+        ClientMessagesList.ItemsSource = null;
+        ClientMessagesList.ItemsSource = _clientMessages;
+    }
+
+    private void RefreshClientTransfers()
+    {
+        ClientTransfersList.ItemsSource = _desktopClient.Files
+            .Select(file => $"{file.Direction} · {file.Name} · {FormatSize(file.Size)}")
+            .ToList();
+    }
+
+    private sealed record ChatTurn(string Role, string Text);
+
+    private sealed record ProcessRow(ProcessSample Sample)
+    {
+        public string Name => Sample.Name;
+        public string Description => string.IsNullOrWhiteSpace(Sample.Description) ? Sample.Name : Sample.Description;
+        public string CpuText => $"{Sample.CpuPercent:0.0}%";
+        public string MemoryText => FormatSize(Sample.WorkingSet);
+        public string SafetyText => Sample.Protected ? Sample.ProtectionReason : "User app";
     }
 
     private sealed record PeerRow(string Name, string Detail);

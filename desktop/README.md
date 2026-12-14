@@ -60,6 +60,20 @@ The window is the normal way to run the server:
 - **Start server** and **Stop** control one in-process server.
 - The server card shows the bound address, port and bind kind (Tailscale, loopback or forced).
 - The pairing card shows the token as selectable text with **Copy**, the same token as a QR code, and **New token** to rotate it. Rotation disconnects every client, as protocol section 2.5 requires.
+
+### Pairing QR code
+
+When the server runs, the QR code holds the address the phone must use:
+
+```
+rigatools://connect?host=100.104.216.25&port=6767&token=dcsxttrs5x5d6gjkogqvexun4x
+```
+
+- `host` is the address the server is bound to, IPv4 only. Loopback is never written because a phone cannot reach it.
+- `port` is the bound port, 6767 by default.
+- `token` is the same 26-character token shown above the code.
+- The code is rebuilt when the server starts or stops, so it follows the address the server binds. When the server is stopped or listens on loopback only, the code has `port` and `token` but no `host`; the phone then says the address is missing.
+- Treat the whole URI as a secret, like the token.
 - The clients card lists every connected client with its name, device kind, address and connect time. The list follows joins and leaves live.
 - The files card shows the receive folder, with **Choose folder** (a folder picker) and **Open folder**. A new folder applies immediately while the server runs.
 - The cards sit in a wrap panel, so a narrow window stacks them and a wide window shows them side by side. The window works down to 400 px wide.
