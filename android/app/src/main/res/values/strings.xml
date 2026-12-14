@@ -10,6 +10,7 @@
     <string name="field_port">Port</string>
     <string name="field_token">Pairing token</string>
     <string name="token_saved_hint">A saved token will be used. Type another token to replace it.</string>
+    <string name="action_scan_qr">Scan QR code</string>
     <string name="action_connect">Connect</string>
     <string name="action_connecting">Connecting…</string>
     <string name="action_show">Show</string>
@@ -38,6 +39,21 @@
     <string name="error_idle">The PC closed the connection after a period of inactivity.</string>
     <string name="error_lost">The connection closed. Connect again.</string>
     <string name="error_server">The PC reported a problem: %1$s</string>
+
+    <!-- QR scanner -->
+    <string name="scanner_title">Scan QR code</string>
+    <string name="scanner_hint">Point the camera at the QR code in the Rigatools desktop app.</string>
+    <string name="scanner_close">Close</string>
+    <string name="scanner_torch_on">Turn torch on</string>
+    <string name="scanner_torch_off">Turn torch off</string>
+    <string name="scanner_reject_title">Not a Rigatools code</string>
+    <string name="scanner_reject_body">This code does not hold a pairing token. Use the QR code in the Rigatools desktop app.</string>
+    <string name="scanner_permission_title">Use the camera to pair</string>
+    <string name="scanner_permission_body">Rigatools Remote uses the camera only to read the pairing QR code from your PC. Photos are not saved.</string>
+    <string name="scanner_permission_allow">Allow camera</string>
+    <string name="scanner_permission_blocked_title">Camera is blocked</string>
+    <string name="scanner_permission_blocked_body">Android blocks the camera for this app. Allow it in settings, or type the token by hand.</string>
+    <string name="scanner_manual">Type the token by hand</string>
 
     <!-- Session screen -->
     <string name="session_connected">Connected</string>
