@@ -3,12 +3,42 @@ name: build
 on:
   push:
     branches: [main, windows, android]
-  pull_request:
   workflow_dispatch:
 
 jobs:
+  check:
+    name: Check for a version
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.parse.outputs.should_build }}
+      version: ${{ steps.parse.outputs.version }}
+    steps:
+      - name: Parse the commit message
+        id: parse
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "version=manual" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          version=$(printf '%s' "$MSG" | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          if [ -n "$version" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "Version found: $version"
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "No version in the commit message, skipping the apps."
+          fi
+
   desktop:
     name: Windows exe
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +55,8 @@ jobs:
 
   android:
     name: Android apk
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
