@@ -1013,8 +1013,12 @@ public partial class MainWindow : FluentWindow
         _fixHasDiagnosis = true;
         _fixDiagnosis = output;
         FixConfirmButton.IsEnabled = !_fixApproved;
-        FreebuffPlanModeText.Text = "Plan mode: the diagnosis turn used /plan and ended. Confirm changes starts a new Build turn with plan mode off.";
-        FixStatusText.Text = "Plan-mode diagnosis complete. Review it, then confirm changes only if you want the provider to edit files.";
+        FreebuffPlanModeText.Text = result.Notice is null
+            ? "Plan mode: the diagnosis turn used /plan and ended. Confirm changes starts a new Build turn with plan mode off."
+            : "Plan mode: the CLI did not show its Plan label; the /plan command fallback was used.";
+        FixStatusText.Text = result.Notice is null
+            ? "Plan-mode diagnosis complete. Review it, then confirm changes only if you want the provider to edit files."
+            : $"Diagnosis complete. {result.Notice}";
     }
 
     private async void FixConfirm_Click(object sender, RoutedEventArgs e)

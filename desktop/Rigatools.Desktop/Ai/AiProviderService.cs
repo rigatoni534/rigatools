@@ -74,7 +74,8 @@ public sealed record ProviderTurnResult(
     int ExitCode,
     string Output,
     bool Cancelled,
-    string? Error);
+    string? Error,
+    string? Notice = null);
 
 public sealed record ProviderRunRequest(
     string Executable,
@@ -204,6 +205,30 @@ internal static class ProviderHelpers
         process.ErrorDataReceived += (_, args) => Emit(args.Data);
         process.Exited += (_, _) => completed.TrySetResult(process.ExitCode);
 
+        string? notice = null;
+
+        async Task<bool> WaitForPlanLabelAsync(int before, int timeoutMs, CancellationToken token)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (!token.IsCancellationRequested && !process.HasExited && DateTime.UtcNow < until)
+            {
+                await Task.Delay(100, token);
+                lock (gate)
+                {
+                    if (output.Length > before &&
+                        Regex.IsMatch(
+                            output.ToString(before, output.Length - before),
+                            @"(?<![/\w])Plan(?!\w)",
+                            RegexOptions.IgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         try
         {
             if (!process.Start())
@@ -230,16 +255,37 @@ internal static class ProviderHelpers
             });
 
             await Task.Delay(TimeSpan.FromMilliseconds(1500), cancellationToken);
+            var planFallback = false;
             if (planMode)
             {
+                int beforePlan;
+                lock (gate)
+                {
+                    beforePlan = output.Length;
+                }
+
                 // /plan switches the input to Plan mode. The next line is the plan turn.
                 await process.StandardInput.WriteAsync("/plan\r");
                 await process.StandardInput.FlushAsync(cancellationToken);
-                await Task.Delay(TimeSpan.FromMilliseconds(700), cancellationToken);
+                var planConfirmed = await WaitForPlanLabelAsync(beforePlan, 2500, cancellationToken);
+                if (!planConfirmed)
+                {
+                    // The TUI may not render its Plan label on a narrow or redirected
+                    // terminal. The command form /plan <text> still sends a plan turn.
+                    // Do not send a raw diagnosis prompt, because that could run in Build mode.
+                    planFallback = true;
+                    notice = "The CLI did not show its Plan label. Sent the diagnosis as a /plan command instead.";
+                    await process.StandardInput.WriteAsync(
+                        "/plan " + prompt.ReplaceLineEndings(" ") + "\r");
+                    await process.StandardInput.FlushAsync(cancellationToken);
+                }
             }
 
-            await process.StandardInput.WriteAsync(prompt.ReplaceLineEndings(" ") + "\r");
-            await process.StandardInput.FlushAsync(cancellationToken);
+            if (!planFallback)
+            {
+                await process.StandardInput.WriteAsync(prompt.ReplaceLineEndings(" ") + "\r");
+                await process.StandardInput.FlushAsync(cancellationToken);
+            }
 
             // A TUI never exits on its own. Wait until it has produced output and then been
             // quiet for a few seconds; that is the closest safe signal without a print mode.
@@ -281,16 +327,16 @@ internal static class ProviderHelpers
                 }
             }
 
-            return new ProviderTurnResult(process.ExitCode, output.ToString(), cancellationToken.IsCancellationRequested, null);
+            return new ProviderTurnResult(process.ExitCode, output.ToString(), cancellationToken.IsCancellationRequested, null, notice);
         }
         catch (OperationCanceledException)
         {
-            return new ProviderTurnResult(-1, output.ToString(), true, null);
+            return new ProviderTurnResult(-1, output.ToString(), true, null, notice);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException
                                        or System.ComponentModel.Win32Exception)
         {
-            return new ProviderTurnResult(-1, output.ToString(), false, ex.Message);
+            return new ProviderTurnResult(-1, output.ToString(), false, ex.Message, notice);
         }
         finally
         {

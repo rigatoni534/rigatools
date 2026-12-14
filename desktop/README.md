@@ -91,6 +91,10 @@ One-time sign-in: run `freebuff login` in a terminal, press Enter at the CLI log
 
 The `--help` flags do not list `/plan`. It is a session slash command. Run `freebuff` in a project, type `/plan`, then send the diagnosis prompt. The CLI treats that next message as the read-only plan turn and returns the input to normal after it.
 
+After `/plan`, Rigatools waits for the CLI to show its **Plan** input label. If the label does not appear, the app does not send a raw diagnosis prompt in Build mode. It sends the diagnosis as `/plan <prompt>` instead and reports that fallback in the Fix issue status. The confirmed fix turn still starts a new session without `/plan`.
+
+A signed-out test with a temporary config stopped at the login wall: the CLI printed `Press ENTER to login...`, then a login URL and `Waiting for login...`. It did not reach a plan session. The login URL was not opened or completed.
+
 ## The window
 
 The window is the normal way to run the server:
