@@ -26,6 +26,7 @@
     <string name="action_cancel">Cancel</string>
     <string name="error_title">Could not connect</string>
     <string name="error_missing_host">Enter the host address of the PC.</string>
+    <string name="error_scan_without_address">The code has the token, but no address. Type the host address of the PC, then connect.</string>
     <string name="error_bad_port">Enter a port between 1 and 65535.</string>
     <string name="error_missing_token">Enter the pairing token.</string>
     <string name="error_token_shape">A token has 26 characters: lowercase a to z and digits 2 to 7.</string>

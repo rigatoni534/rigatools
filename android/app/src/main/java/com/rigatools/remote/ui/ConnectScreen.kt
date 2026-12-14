@@ -127,7 +127,8 @@ fun ConnectScreen(
                     placeholder = { Text(stringResource(R.string.field_host_hint)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    isError = state.failure is Failure.MissingHost,
+                    isError = state.failure is Failure.MissingHost ||
+                        state.failure is Failure.ScannedWithoutAddress,
                     shape = MaterialTheme.shapes.large,
                     modifier = Modifier.weight(1f),
                 )

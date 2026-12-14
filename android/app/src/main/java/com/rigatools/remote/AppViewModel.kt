@@ -120,14 +120,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * A code with only a token keeps the address the user already typed.
      */
     fun applyScan(code: RigatoolsCode) {
-        if (_ui.value.screen == Screen.Session) return
-        _ui.update { state ->
-            state.copy(
-                host = code.host ?: state.host,
-                port = code.port?.toString() ?: state.port,
+        val state = _ui.value
+        if (state.screen == Screen.Session) return
+        val host = code.host ?: state.host
+        _ui.update {
+            it.copy(
+                host = host,
+                port = code.port?.toString() ?: it.port,
                 token = code.token,
                 failure = null,
             )
+        }
+        if (host.isBlank()) {
+            // Older codes hold only the token. Keep it, and say what is missing.
+            _ui.update { it.copy(failure = Failure.ScannedWithoutAddress) }
+            return
         }
         connect()
     }

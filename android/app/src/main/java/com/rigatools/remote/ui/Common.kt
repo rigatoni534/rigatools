@@ -14,6 +14,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun failureText(failure: Failure): String = when (failure) {
     Failure.MissingHost -> stringResource(R.string.error_missing_host)
+    Failure.ScannedWithoutAddress -> stringResource(R.string.error_scan_without_address)
     Failure.BadPort -> stringResource(R.string.error_bad_port)
     Failure.MissingToken -> stringResource(R.string.error_missing_token)
     Failure.BadTokenShape -> stringResource(R.string.error_token_shape)

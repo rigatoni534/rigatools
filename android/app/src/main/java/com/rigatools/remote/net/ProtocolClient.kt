@@ -43,6 +43,9 @@ import java.util.concurrent.TimeUnit
 /** Why a connection did not reach the ready state, or why it ended. */
 sealed interface Failure {
     data object MissingHost : Failure
+
+    /** A scanned code had a token but no address, and no address was typed. */
+    data object ScannedWithoutAddress : Failure
     data object BadPort : Failure
     data object MissingToken : Failure
     data object BadTokenShape : Failure

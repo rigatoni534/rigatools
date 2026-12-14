@@ -21,6 +21,20 @@ class QrPayloadTest {
     }
 
     @Test
+    fun `the desktop payload fills host port and token`() {
+        val code = QrPayload.parse(
+            "rigatools://connect?host=100.104.216.25&port=6767&token=$token",
+        )
+        assertEquals(RigatoolsCode(token = token, host = "100.104.216.25", port = 6767), code)
+    }
+
+    @Test
+    fun `the desktop payload without a host keeps the token only`() {
+        val code = QrPayload.parse("rigatools://connect?port=6767&token=$token")
+        assertEquals(RigatoolsCode(token = token, port = 6767), code)
+    }
+
+    @Test
     fun `a rigatools url carries the address as query fields`() {
         val code = QrPayload.parse("rigatools://pair?host=pc.example.com&port=6767&token=$token")
         assertEquals(RigatoolsCode(token = token, host = "pc.example.com", port = 6767), code)

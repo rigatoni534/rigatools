@@ -5,10 +5,10 @@ import com.rigatools.remote.protocol.Protocol
 /**
  * A pairing code read from a QR code.
  *
- * The desktop app puts the bare 26-character token in its QR code
- * (`MainWindow.xaml.cs`: `QrImage.Source = CreateQrImage(_token)`), so a plain
- * token is the format that matters. A `rigatools://` URL that also carries the
- * address is accepted too, in case a later desktop build adds one.
+ * The desktop app writes `rigatools://connect?host=<ip>&port=<port>&token=<token>`
+ * (`PairingPayload.cs` on the windows branch). It leaves `host` out when the server
+ * is not running, so the token alone must still be accepted. A bare 26-character
+ * token is accepted too, for older QR codes.
  */
 data class RigatoolsCode(
     val token: String,
@@ -20,6 +20,7 @@ object QrPayload {
     private const val SCHEME = "rigatools://"
     private const val MAX_LENGTH = 512
     private val HOST = Regex("^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+    private val RESERVED_AUTHORITIES = setOf("connect", "pair")
 
     /** Returns null for anything that is not a Rigatools code. */
     fun parse(raw: String): RigatoolsCode? {
@@ -53,14 +54,15 @@ object QrPayload {
             ?: return null
 
         val namedHost = params["host"]?.takeIf { it.isNotEmpty() }
+        // The authority is a host unless it is one of the reserved words this app writes.
         val authorityHost = authority.substringBefore(':')
-            .takeIf { it.isNotEmpty() && !it.equals("pair", true) }
+            .takeIf { it.isNotEmpty() && it.lowercase() !in RESERVED_AUTHORITIES }
         val hostText = namedHost ?: authorityHost
         val host = hostText?.let { hostOrNull(it) }
         if (hostText != null && host == null) return null
 
         val namedPort = params["port"]?.takeIf { it.isNotEmpty() }
-        val authorityPort = if (authority.equals("pair", true)) {
+        val authorityPort = if (authority.lowercase() in RESERVED_AUTHORITIES) {
             null
         } else {
             authority.substringAfter(':', "").takeIf { it.isNotEmpty() }
