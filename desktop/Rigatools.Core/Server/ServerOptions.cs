@@ -22,7 +22,7 @@ public sealed class ServerOptions
     public string? ReceiveFolder { get; set; }
 
     /// <summary>Version shown in /health and in the welcome message.</summary>
-    public string Version { get; set; } = "0.2.0";
+    public string Version { get; set; } = "0.1.0";
 
     /// <summary>Computer name shown in the welcome message.</summary>
     public string ServerName { get; set; } = Environment.MachineName;
