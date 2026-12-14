@@ -4,7 +4,7 @@ The Windows app for Rigatools. It becomes the `.exe` suite.
 
 - Framework: .NET 10 (WPF for the window, ASP.NET Core for the server).
 - Design: Fluent design through the WPF-UI package (Fluent 2 styles, `FluentWindow`, Mica background). WinUI 3 was not used because it needs the Windows App SDK bootstrapper and MSIX packaging for a plain `.exe`.
-- Projects: `Rigatools.Desktop` (window), `Rigatools.Core` (protocol and server), `Rigatools.ServerHost` (command line server), `Rigatools.Tests` (xunit).
+- Projects: `Rigatools.Desktop` (window, tray, local dashboard), `Rigatools.Core` (protocol and server), `Rigatools.ServerHost` (command line server), `Rigatools.Tests` (xunit), `Rigatools.Installer` (WiX MSI).
 
 ## Build and run the window
 
@@ -23,6 +23,35 @@ To make the `.exe`:
 dotnet publish Rigatools.Desktop/Rigatools.Desktop.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true
 ```
+
+## Installer
+
+The WiX project publishes the self-contained exe and wraps it in a per-user MSI.
+It installs under `%LOCALAPPDATA%\Rigatools`, adds the `Rigatools` Start Menu
+shortcut and an uninstall shortcut, and needs no administrator prompt.
+
+```powershell
+.\build-msi.ps1
+```
+
+The script uses `%USERPROFILE%\.dotnet10\dotnet.exe` when it exists. The MSI is
+`Rigatools.Installer\bin\x64\Release\Rigatools.msi`.
+
+## Tray and notifications
+
+Closing the window hides it to the notification area while the server runs. The
+tray menu has Show, Copy address, Copy token, Restart server and Quit. Windows
+App SDK toasts cover the first connected device, finished uploads, finished
+downloads and server errors.
+
+## Local dashboard
+
+While the window runs, the app serves `http://localhost:6868` and
+`http://<tailscale-address>:6868` with the mdui pages. It shows server state,
+the Tailscale addresses, token controls, peers, transferred files and the last
+200 activity events. The token becomes an 8-hour HttpOnly session. Without a
+session the shell is visible but peers, files, activity and the token stay
+hidden. The dashboard only binds loopback and the Tailscale interface.
 
 ## The window
 

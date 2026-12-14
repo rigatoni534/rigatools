@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="Rigatools"
+           Manufacturer="Rigatools"
+           Version="0.1.0"
+           Language="1033"
+           UpgradeCode="e438aa0b-8df4-44a7-baa0-e8ebcbc6e086"
+           Scope="perUser"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Rigatools is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <ui:WixUI Id="WixUI_Minimal" />
+
+    <Icon Id="AppIcon" SourceFile="..\Rigatools.Desktop\Assets\rigatools.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPCOMMENTS" Value="Rigatools desktop app" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/rigatoni534/rigatools" />
+
+    <Feature Id="MainFeature" Title="Rigatools" Level="1">
+      <ComponentRef Id="RigatoolsApplication" />
+      <ComponentRef Id="StartMenuShortcuts" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Rigatools" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuDir" Name="Rigatools" />
+    </StandardDirectory>
+  </Fragment>
+
+  <Fragment>
+    <Component Id="RigatoolsApplication" Directory="INSTALLFOLDER" Guid="d69869ab-534a-4ad7-a55c-58e7a95a7a2f">
+      <File Id="RigatoolsExe" Source="..\publish\Rigatools.exe" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\Rigatools\Desktop"
+                     Name="InstallDir"
+                     Type="string"
+                     Value="[INSTALLFOLDER]"
+                     KeyPath="yes" />
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+    </Component>
+
+    <Component Id="StartMenuShortcuts" Directory="ProgramMenuDir" Guid="22d8b5f6-2f7d-4c4e-8c76-3d5f2b9a1c40">
+      <Shortcut Id="RigatoolsStartMenuShortcut"
+                Name="Rigatools"
+                Description="Rigatools desktop app"
+                Target="[INSTALLFOLDER]Rigatools.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon" />
+      <Shortcut Id="UninstallShortcut"
+                Name="Uninstall Rigatools"
+                Description="Remove Rigatools from this PC"
+                Target="[SystemFolder]msiexec.exe"
+                Arguments="/x [ProductCode]" />
+      <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\Rigatools\Desktop"
+                     Name="StartMenu"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+  </Fragment>
+
+</Wix>
