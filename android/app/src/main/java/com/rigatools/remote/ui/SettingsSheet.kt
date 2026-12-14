@@ -1,16 +1,22 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+
 package com.rigatools.remote.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -23,7 +29,6 @@ import com.rigatools.remote.update.UpdateFailure
 import com.rigatools.remote.update.UpdateStatus
 import com.rigatools.remote.update.UpdateUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     themeMode: ThemeMode,
@@ -53,23 +58,17 @@ fun SettingsSheet(
             Text(
                 text = stringResource(R.string.settings_theme),
                 style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 8.dp),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = themeMode == mode,
-                        onClick = { onThemeChange(mode) },
-                        label = { Text(themeLabel(mode)) },
-                    )
-                }
-            }
+            ThemeModeButtons(selected = themeMode, onSelect = onThemeChange)
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionDivider()
 
             Text(
                 text = stringResource(R.string.settings_updates),
                 style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = updateSummary(update, installedVersion),
@@ -90,11 +89,12 @@ fun SettingsSheet(
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionDivider()
 
             Text(
                 text = stringResource(R.string.settings_security),
                 style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = stringResource(
@@ -107,11 +107,12 @@ fun SettingsSheet(
                 Text(stringResource(R.string.action_forget_token))
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            SectionDivider()
 
             Text(
                 text = stringResource(R.string.settings_about),
                 style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = stringResource(R.string.settings_about_detail, installedVersion),
@@ -120,6 +121,46 @@ fun SettingsSheet(
             )
         }
     }
+}
+
+/** Expressive connected button group for Auto / Light / Dark. */
+@Composable
+private fun ThemeModeButtons(selected: ThemeMode, onSelect: (ThemeMode) -> Unit) {
+    val options = ThemeMode.entries
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        options.forEachIndexed { index, mode ->
+            ToggleButton(
+                checked = mode == selected,
+                onCheckedChange = { onSelect(mode) },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = themeLabel(mode),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 4.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
 }
 
 @Composable
