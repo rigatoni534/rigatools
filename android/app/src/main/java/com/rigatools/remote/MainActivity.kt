@@ -4,13 +4,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -19,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rigatools.remote.data.ThemeMode
@@ -27,6 +34,8 @@ import com.rigatools.remote.ui.SessionScreen
 import com.rigatools.remote.ui.SettingsSheet
 import com.rigatools.remote.ui.UpdateDialog
 import com.rigatools.remote.ui.noticeText
+import com.rigatools.remote.ui.theme.LocalAnimationsEnabled
+import com.rigatools.remote.ui.theme.RigatoolsTheme
 import com.rigatools.remote.update.UpdateStatus
 
 class MainActivity : ComponentActivity() {
@@ -62,10 +71,7 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
         }
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = if (darkTheme) darkColorScheme() else lightColorScheme(),
-        motionScheme = MotionScheme.expressive(),
-    ) {
+    RigatoolsTheme(darkTheme = darkTheme) {
         LaunchedEffect(notice) {
             if (notice != null && noticeMessage != null) {
                 snackbarHostState.showSnackbar(noticeMessage)
@@ -73,29 +79,51 @@ fun RigatoolsApp(viewModel: AppViewModel = viewModel()) {
             }
         }
 
-        when (state.screen) {
-            Screen.Connect -> ConnectScreen(
-                state = state,
-                snackbarHostState = snackbarHostState,
-                onHostChange = viewModel::onHostChange,
-                onPortChange = viewModel::onPortChange,
-                onTokenChange = viewModel::onTokenChange,
-                onConnect = viewModel::connect,
-                onOpenSettings = { showSettings = true },
-            )
+        val animations = LocalAnimationsEnabled.current
+        val motion = MaterialTheme.motionScheme
 
-            Screen.Session -> SessionScreen(
-                state = state,
-                snackbarHostState = snackbarHostState,
-                onSend = viewModel::sendMessage,
-                onRetryOffer = viewModel::download,
-                onRefreshFiles = viewModel::refreshFiles,
-                onDownloadFile = viewModel::downloadFile,
-                onDeleteFile = viewModel::deleteFile,
-                onUpload = viewModel::uploadFile,
-                onDisconnect = viewModel::disconnect,
-                onOpenSettings = { showSettings = true },
-            )
+        AnimatedContent(
+            targetState = state.screen,
+            transitionSpec = {
+                if (!animations) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    (
+                        slideInHorizontally(motion.defaultSpatialSpec()) { it / 6 } +
+                            fadeIn(motion.fastEffectsSpec())
+                        ) togetherWith (
+                        slideOutHorizontally(motion.fastSpatialSpec()) { -it / 6 } +
+                            fadeOut(motion.fastEffectsSpec())
+                        )
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "screen",
+        ) { screen ->
+            when (screen) {
+                Screen.Connect -> ConnectScreen(
+                    state = state,
+                    snackbarHostState = snackbarHostState,
+                    onHostChange = viewModel::onHostChange,
+                    onPortChange = viewModel::onPortChange,
+                    onTokenChange = viewModel::onTokenChange,
+                    onConnect = viewModel::connect,
+                    onOpenSettings = { showSettings = true },
+                )
+
+                Screen.Session -> SessionScreen(
+                    state = state,
+                    snackbarHostState = snackbarHostState,
+                    onSend = viewModel::sendMessage,
+                    onRetryOffer = viewModel::download,
+                    onRefreshFiles = viewModel::refreshFiles,
+                    onDownloadFile = viewModel::downloadFile,
+                    onDeleteFile = viewModel::deleteFile,
+                    onUpload = viewModel::uploadFile,
+                    onDisconnect = viewModel::disconnect,
+                    onOpenSettings = { showSettings = true },
+                )
+            }
         }
 
         if (showSettings) {
