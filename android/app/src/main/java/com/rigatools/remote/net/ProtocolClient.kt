@@ -138,6 +138,9 @@ class ProtocolClient(
     private var closedByClient = false
     private val pendingUploads = ConcurrentHashMap<String, PendingUpload>()
 
+    /** Ids of messages whose not_implemented answer is not worth showing to the user. */
+    private val quietReplies = ConcurrentHashMap.newKeySet<String>()
+
     fun connect(host: String, port: Int, token: String) {
         this.host = host
         this.port = port
@@ -193,7 +196,6 @@ class ProtocolClient(
             return
         }
         setFile(transferId) { it.copy(status = TransferStatus.Downloading, progress = 0f, failure = null) }
-        sendEnvelope("file.accept", JSONObject().put("transferId", transferId))
         submit {
             try {
                 val target = uniqueFile(downloadsDir, entry.file.name)
@@ -495,6 +497,10 @@ class ProtocolClient(
             "error" -> {
                 val code = payload.optString("code")
                 val message = payload.optString("message")
+                val replyTo = envelope.optString("replyTo")
+                if (code == "not_implemented" && replyTo.isNotEmpty() && quietReplies.remove(replyTo)) {
+                    return
+                }
                 _state.update { it.copy(notice = Notice(code, message)) }
                 if (payload.optBoolean("fatal", false)) {
                     fail(Failure.Server(message.ifEmpty { code }))
@@ -547,11 +553,7 @@ class ProtocolClient(
         setTransfer(offer.transferId) {
             it.copy(status = TransferStatus.Downloading, progress = 0f, failure = null)
         }
-        sendEnvelope(
-            "file.accept",
-            JSONObject().put("transferId", offer.transferId),
-            replyTo = transfer.offerId,
-        )
+        // A PC-initiated download needs no accept from this side; the GET claims it.
         submit {
             try {
                 val url = serverUrl(path) ?: throw IOException("Bad file url")
@@ -563,7 +565,7 @@ class ProtocolClient(
                 setTransfer(offer.transferId) {
                     it.copy(status = TransferStatus.Saved, savedPath = target.absolutePath, progress = 1f)
                 }
-                sendEnvelope("ack", JSONObject().put("status", "ok"), replyTo = transfer.offerId)
+                sendQuiet("ack", JSONObject().put("status", "ok"), replyTo = transfer.offerId)
             } catch (e: Exception) {
                 val code = failureCode(e)
                 setTransfer(offer.transferId) {
@@ -781,6 +783,15 @@ class ProtocolClient(
         return candidate
     }
 
+    private fun sendQuiet(type: String, payload: JSONObject, replyTo: String? = null): Boolean {
+        if (quietReplies.size > QUIET_REPLY_LIMIT) quietReplies.clear()
+        val id = Protocol.newId()
+        quietReplies.add(id)
+        val sent = sendEnvelope(type, payload, replyTo, id)
+        if (!sent) quietReplies.remove(id)
+        return sent
+    }
+
     private fun submit(task: () -> Unit) {
         try {
             workers.execute(task)
@@ -892,6 +903,7 @@ class ProtocolClient(
         const val BUFFER_BYTES = 64 * 1024
         const val WORKER_THREADS = 3
         const val REASON_TOO_LARGE = "too_large"
+        const val QUIET_REPLY_LIMIT = 64
         const val CLOSE_NORMAL = 1000
         const val CLOSE_AUTH_FAILED = 4401
         const val CLOSE_BAD_HANDSHAKE = 4400
