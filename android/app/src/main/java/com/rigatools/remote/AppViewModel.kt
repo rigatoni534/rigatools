@@ -21,6 +21,7 @@ import com.rigatools.remote.protocol.Peer
 import com.rigatools.remote.protocol.Protocol
 import com.rigatools.remote.protocol.Welcome
 import com.rigatools.remote.session.SessionRepository
+import com.rigatools.remote.ui.scan.RigatoolsCode
 import com.rigatools.remote.update.UpdateManager
 import com.rigatools.remote.update.UpdateUiState
 import kotlinx.coroutines.CoroutineScope
@@ -112,6 +113,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onTokenChange(value: String) {
         _ui.update { it.copy(token = value, failure = null) }
+    }
+
+    /**
+     * A scanned code fills the fields the manual path uses, then connects the same way.
+     * A code with only a token keeps the address the user already typed.
+     */
+    fun applyScan(code: RigatoolsCode) {
+        if (_ui.value.screen == Screen.Session) return
+        _ui.update { state ->
+            state.copy(
+                host = code.host ?: state.host,
+                port = code.port?.toString() ?: state.port,
+                token = code.token,
+                failure = null,
+            )
+        }
+        connect()
     }
 
     fun connect() {
