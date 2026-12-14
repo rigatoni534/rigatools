@@ -30,7 +30,7 @@ The window is the normal way to run the server:
 
 - **Start server** and **Stop** control one in-process server.
 - The server card shows the bound address, port and bind kind (Tailscale, loopback or forced).
-- The pairing card shows the token as selectable text with a **Copy** button, plus the same token as a QR code.
+- The pairing card shows the token as selectable text with **Copy**, the same token as a QR code, and **New token** to rotate it. Rotation disconnects every client, as protocol section 2.5 requires.
 - The clients card lists every connected client with its name, device kind, address and connect time. The list follows joins and leaves live.
 - The files card shows the receive folder, with **Choose folder** (a folder picker) and **Open folder**. A new folder applies immediately while the server runs.
 - The cards sit in a wrap panel, so a narrow window stacks them and a wide window shows them side by side. The window works down to 400 px wide.
@@ -76,7 +76,9 @@ Files use the same port as the WebSocket. Every `/files` request needs the `X-Ri
 | `GET /files/{transferId}` | Download a file, with `Range` support (`206` and `Content-Range`). |
 | `DELETE /files/{transferId}` | Delete a file from the folder and the catalog. |
 
-The flow: the client sends `file.offer` over the WebSocket with `transferId`, `name`, `size` and an optional `sha256`. The server checks the name and size, reserves the id and answers `file.accept` with `uploadUrl`. The client then PUTs the exact bytes. The server writes to a temp file, checks the byte count and hash, moves the file into the receive folder and sends `file.received` with the saved path. A bad upload gets `file.failed` with `size_mismatch`, `hash_mismatch` or `io_error`.
+The flow: the client sends `file.offer` over the WebSocket with `transferId`, `name`, `size` and an optional `sha256`. The server checks the name and size, reserves the id and answers `file.accept` with `uploadUrl`. The client then PUTs the exact bytes. The server writes to a temp file, checks the byte count and hash, moves the file into the receive folder and sends `file.received` with the saved path. A bad upload gets `file.failed` with `size_mismatch`, `hash_mismatch` or `io_error`. The server sends `ack { "status": "ok" }` after `file.received`.
+
+`mime` is required. A client that did not announce the `file` capability gets `not_allowed`. An offer above the size limit gets `file.reject { "reason": "too_large" }`, and a third pending offer from one peer gets `busy`. A wrong `Content-Length` leaves the offer open for a corrected retry.
 
 The receive folder defaults to `%USERPROFILE%\Downloads\Rigatools` and is configurable in the window. File names are stripped of paths and invalid characters, so an upload cannot land outside the folder. Files already in the folder appear in the list too. A `.rigatools-index.json` file in that folder keeps ids across restarts; it is hidden and skipped by the list.
 
@@ -90,7 +92,7 @@ Token file: `%APPDATA%\Rigatools\token`, 26 lowercase base32 characters, compare
 dotnet test Rigatools.Tests
 ```
 
-The suite has 51 tests. It covers the handshake, the token, bad envelopes, unknown types, the not-implemented stubs, message delivery, the health endpoint, the bind policy (including the refusal to start on a LAN or public address), and file transfer: upload plus `file.received`, list, download, byte ranges, delete, 401 without a token, wrong size, wrong hash, path tricks in the name, oversize offers and unknown ids.
+The suite has 56 tests. It covers the handshake, the token, bad envelopes, unknown types, the not-implemented stubs, message delivery, the health endpoint, the bind policy (including the refusal to start on a LAN or public address), and file transfer: upload plus `file.received`, list, download, byte ranges, delete, 401 without a token, wrong size, wrong hash, path tricks in the name, oversize offers, unknown ids, a corrected upload retry, capability enforcement, busy and too-large rejects and 416 for an unsatisfiable range.
 
 ## What goes here next
 

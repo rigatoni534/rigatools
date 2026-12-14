@@ -11,7 +11,7 @@ namespace Rigatools.Tests;
 public sealed class FileTransferTests
 {
     [Fact]
-    public async Task Upload_IsListedDownloadedAndAnnounced()
+    public async Task Upload_IsListedDownloadedAnnouncedAndAcked()
     {
         await using var harness = await ServerHarness.StartAsync();
         var bytes = Encoding.UTF8.GetBytes("hello rigatools");
@@ -31,6 +31,9 @@ public sealed class FileTransferTests
         var received = await Ws.ExpectAsync(socket, MessageTypes.FileReceived);
         Assert.Equal("note.txt", received.GetProperty("payload").GetProperty("name").GetString());
         Assert.Equal(Hash(bytes), received.GetProperty("payload").GetProperty("sha256").GetString());
+
+        var ack = await Ws.ExpectAsync(socket, MessageTypes.Ack);
+        Assert.Equal("ok", ack.GetProperty("payload").GetProperty("status").GetString());
 
         var saved = Path.Combine(harness.ReceiveFolder, "note.txt");
         Assert.True(File.Exists(saved));
@@ -77,23 +80,24 @@ public sealed class FileTransferTests
     }
 
     [Fact]
-    public async Task UploadWithWrongSize_IsRejectedAndAnnouncedAsFailed()
+    public async Task WrongContentLength_KeepsTheOfferForACorrectRetry()
     {
         await using var harness = await ServerHarness.StartAsync();
-        var bytes = Encoding.UTF8.GetBytes("short");
-        var (socket, id) = await ConnectAndOfferAsync(harness, bytes, size: bytes.Length + 5);
+        var bytes = Encoding.UTF8.GetBytes("hello!");
+        var (socket, id) = await ConnectAndOfferAsync(harness, bytes);
         using var _ = socket;
         using var http = harness.CreateHttp();
 
-        var upload = await http.PutAsync($"{harness.FilesUrl}/{id}", new ByteArrayContent(bytes));
+        var shortBody = await http.PutAsync($"{harness.FilesUrl}/{id}", new ByteArrayContent(Encoding.UTF8.GetBytes("hel")));
+        Assert.Equal(HttpStatusCode.BadRequest, shortBody.StatusCode);
+        Assert.Equal("size_mismatch", (await shortBody.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
 
-        Assert.Equal(HttpStatusCode.BadRequest, upload.StatusCode);
-        var body = await upload.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("size_mismatch", body.GetProperty("error").GetString());
+        var retry = await http.PutAsync($"{harness.FilesUrl}/{id}", new ByteArrayContent(bytes));
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
 
-        var failed = await Ws.ExpectAsync(socket, MessageTypes.FileFailed);
-        Assert.Equal("size_mismatch", failed.GetProperty("payload").GetProperty("reason").GetString());
-        Assert.DoesNotContain(Directory.EnumerateFiles(harness.ReceiveFolder), path => !Path.GetFileName(path).StartsWith(char.Parse(".")));
+        await Ws.ExpectAsync(socket, MessageTypes.FileReceived);
+        await Ws.ExpectAsync(socket, MessageTypes.Ack);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(harness.ReceiveFolder, "note.txt")));
     }
 
     [Fact]
@@ -135,7 +139,28 @@ public sealed class FileTransferTests
     }
 
     [Fact]
-    public async Task OversizeOffer_IsRejectedOverTheSocket()
+    public async Task OversizeOffer_IsRejectedWithFileReject()
+    {
+        await using var harness = await ServerHarness.StartAsync();
+        using var socket = await Ws.ConnectAndHelloAsync(harness);
+        await Ws.ExpectAsync(socket, MessageTypes.Welcome);
+
+        var id = Guid.NewGuid().ToString("d");
+        await Ws.SendAsync(socket, MessageTypes.FileOffer, writer =>
+        {
+            writer.WriteString("transferId", id);
+            writer.WriteString("name", "huge.bin");
+            writer.WriteNumber("size", ProtocolConstants.MaxFileBytes + 1);
+            writer.WriteString("mime", "application/octet-stream");
+        });
+
+        var reject = await Ws.ExpectAsync(socket, MessageTypes.FileReject);
+        Assert.Equal(id, reject.GetProperty("payload").GetProperty("transferId").GetString());
+        Assert.Equal("too_large", reject.GetProperty("payload").GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task MissingMime_IsRejected()
     {
         await using var harness = await ServerHarness.StartAsync();
         using var socket = await Ws.ConnectAndHelloAsync(harness);
@@ -144,12 +169,64 @@ public sealed class FileTransferTests
         await Ws.SendAsync(socket, MessageTypes.FileOffer, writer =>
         {
             writer.WriteString("transferId", Guid.NewGuid().ToString("d"));
-            writer.WriteString("name", "huge.bin");
-            writer.WriteNumber("size", ProtocolConstants.MaxFileBytes + 1);
+            writer.WriteString("name", "note.txt");
+            writer.WriteNumber("size", 3);
         });
 
         var error = await Ws.ExpectAsync(socket, MessageTypes.Error);
-        Assert.Equal(ErrorCodes.LimitExceeded, error.GetProperty("payload").GetProperty("code").GetString());
+        Assert.Equal(ErrorCodes.InvalidField, error.GetProperty("payload").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task ClientWithoutFileCapability_GetsNotAllowed()
+    {
+        await using var harness = await ServerHarness.StartAsync();
+        using var socket = await Ws.ConnectAndHelloAsync(harness, capabilities: ["message"]);
+        await Ws.ExpectAsync(socket, MessageTypes.Welcome);
+
+        await Ws.SendAsync(socket, MessageTypes.FileOffer, writer =>
+        {
+            writer.WriteString("transferId", Guid.NewGuid().ToString("d"));
+            writer.WriteString("name", "note.txt");
+            writer.WriteNumber("size", 3);
+            writer.WriteString("mime", "text/plain");
+        });
+
+        var error = await Ws.ExpectAsync(socket, MessageTypes.Error);
+        Assert.Equal(ErrorCodes.NotAllowed, error.GetProperty("payload").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task ThirdPendingOffer_GetsBusyReject()
+    {
+        await using var harness = await ServerHarness.StartAsync();
+        using var socket = await Ws.ConnectAndHelloAsync(harness);
+        await Ws.ExpectAsync(socket, MessageTypes.Welcome);
+
+        for (var i = 0; i < 2; i++)
+        {
+            await Ws.SendAsync(socket, MessageTypes.FileOffer, writer =>
+            {
+                writer.WriteString("transferId", Guid.NewGuid().ToString("d"));
+                writer.WriteString("name", $"file{i}.txt");
+                writer.WriteNumber("size", 3);
+                writer.WriteString("mime", "text/plain");
+            });
+            await Ws.ExpectAsync(socket, MessageTypes.FileAccept);
+        }
+
+        var thirdId = Guid.NewGuid().ToString("d");
+        await Ws.SendAsync(socket, MessageTypes.FileOffer, writer =>
+        {
+            writer.WriteString("transferId", thirdId);
+            writer.WriteString("name", "file3.txt");
+            writer.WriteNumber("size", 3);
+            writer.WriteString("mime", "text/plain");
+        });
+
+        var reject = await Ws.ExpectAsync(socket, MessageTypes.FileReject);
+        Assert.Equal(thirdId, reject.GetProperty("payload").GetProperty("transferId").GetString());
+        Assert.Equal("busy", reject.GetProperty("payload").GetProperty("reason").GetString());
     }
 
     [Fact]
@@ -194,6 +271,24 @@ public sealed class FileTransferTests
         Assert.Equal(HttpStatusCode.PartialContent, suffix.StatusCode);
         Assert.Equal("bytes 7-9/10", suffix.Content.Headers.ContentRange!.ToString());
         Assert.Equal(Encoding.UTF8.GetBytes("789"), await suffix.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task UnsatisfiableRange_Gets416()
+    {
+        await using var harness = await ServerHarness.StartAsync();
+        var bytes = Encoding.UTF8.GetBytes("0123456789");
+        var (socket, id) = await ConnectAndOfferAsync(harness, bytes);
+        using var _ = socket;
+        using var http = harness.CreateHttp();
+        (await http.PutAsync($"{harness.FilesUrl}/{id}", new ByteArrayContent(bytes))).EnsureSuccessStatusCode();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{harness.FilesUrl}/{id}");
+        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(100, 200);
+        var response = await http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, response.StatusCode);
+        Assert.Equal("bytes */10", response.Content.Headers.ContentRange!.ToString());
     }
 
     [Fact]

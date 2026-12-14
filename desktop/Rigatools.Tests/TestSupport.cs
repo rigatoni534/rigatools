@@ -108,15 +108,15 @@ internal sealed class ServerHarness : IAsyncDisposable
 
 internal static class Ws
 {
-    public static async Task<ClientWebSocket> ConnectAndHelloAsync(ServerHarness harness, string? token = null, string name = "Test phone")
+    public static async Task<ClientWebSocket> ConnectAndHelloAsync(ServerHarness harness, string? token = null, string name = "Test phone", string[]? capabilities = null)
     {
         var socket = new ClientWebSocket();
         await socket.ConnectAsync(new Uri(harness.WebSocketUrl), CancellationToken.None);
-        await SendAsync(socket, Hello(token ?? harness.Token, name));
+        await SendAsync(socket, Hello(token ?? harness.Token, name, capabilities));
         return socket;
     }
 
-    public static string Hello(string token, string name = "Test phone") =>
+    public static string Hello(string token, string name = "Test phone", string[]? capabilities = null) =>
         Envelope.Create(MessageTypes.Hello, writer =>
         {
             writer.WriteString("token", token);
@@ -127,7 +127,10 @@ internal static class Ws
             writer.WriteString("appVersion", "0.1.0");
             writer.WritePropertyName("capabilities");
             writer.WriteStartArray();
-            writer.WriteStringValue("message");
+            foreach (var capability in capabilities ?? ["message", "file"])
+            {
+                writer.WriteStringValue(capability);
+            }
             writer.WriteEndArray();
             writer.WriteEndObject();
         });

@@ -121,4 +121,28 @@ public sealed class TokenAndEnvelopeTests
         Assert.Equal(1, document.RootElement.GetProperty("v").GetInt32());
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", document.RootElement.GetProperty("ts").GetString()!);
     }
+
+    [Fact]
+    public void Rotate_WritesANewTokenAndReusesTheFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "rigatools-token-" + Guid.NewGuid().ToString("n"));
+        try
+        {
+            var store = new TokenStore(directory);
+            var first = store.LoadOrCreate();
+            var rotated = store.Rotate();
+
+            Assert.NotEqual(first, rotated);
+            Assert.True(TokenStore.IsWellFormed(rotated));
+            Assert.Equal(rotated, File.ReadAllText(store.FilePath).Trim());
+            Assert.Equal(rotated, store.LoadOrCreate());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+    }
 }

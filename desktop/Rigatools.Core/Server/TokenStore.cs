@@ -42,6 +42,16 @@ public sealed class TokenStore
         return token;
     }
 
+    /// <summary>Writes and returns a new token. The caller must drop existing clients.</summary>
+    public string Rotate()
+    {
+        var token = CreateToken();
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        File.WriteAllText(FilePath, token);
+        RestrictToCurrentUser(FilePath);
+        return token;
+    }
+
     public static string CreateToken()
     {
         Span<byte> bytes = stackalloc byte[TokenLength];

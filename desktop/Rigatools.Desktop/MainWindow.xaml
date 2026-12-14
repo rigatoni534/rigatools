@@ -45,16 +45,12 @@
                 <StackPanel>
                     <TextBlock Text="Pairing" FontSize="20" FontWeight="SemiBold" />
                     <TextBlock Text="Token" Margin="0,10,0,4" Opacity="0.7" FontSize="12" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
-                                 FontSize="14" VerticalContentAlignment="Center" />
-                        <ui:Button Grid.Column="1" Content="Copy" Margin="8,0,0,0"
-                                   Click="CopyToken_Click" />
-                    </Grid>
+                    <TextBox x:Name="TokenBox" IsReadOnly="True" FontFamily="Consolas"
+                             FontSize="14" VerticalContentAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <ui:Button Content="Copy" Click="CopyToken_Click" Margin="0,0,8,0" />
+                        <ui:Button Content="New token" Click="RotateToken_Click" />
+                    </StackPanel>
                     <Image x:Name="QrImage" Width="180" Height="180" Margin="0,16,0,0"
                            HorizontalAlignment="Center"
                            RenderOptions.BitmapScalingMode="NearestNeighbor" />

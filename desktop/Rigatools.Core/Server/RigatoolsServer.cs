@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -247,7 +249,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
             return;
         }
 
-        if (!Guid.TryParse(transferId, out var id) || !Files.TryClaim(id, out var pending) || pending is null)
+        if (!Guid.TryParse(transferId, out var id) || !Files.TryGetOffer(id, out var pending) || pending is null)
         {
             await WriteErrorAsync(context, ErrorCodes.NotFound, StatusCodes.Status404NotFound).ConfigureAwait(false);
             return;
@@ -255,15 +257,19 @@ public sealed class RigatoolsServer : IAsyncDisposable
 
         if (context.Request.ContentLength is not { } length)
         {
-            await NotifyFileFailedAsync(pending, "size_mismatch").ConfigureAwait(false);
             await WriteErrorAsync(context, ErrorCodes.InvalidField, StatusCodes.Status411LengthRequired).ConfigureAwait(false);
             return;
         }
 
         if (length != pending.Size)
         {
-            await NotifyFileFailedAsync(pending, "size_mismatch").ConfigureAwait(false);
             await WriteErrorAsync(context, "size_mismatch", StatusCodes.Status400BadRequest).ConfigureAwait(false);
+            return;
+        }
+
+        if (!Files.TryClaim(id, out pending) || pending is null)
+        {
+            await WriteErrorAsync(context, ErrorCodes.NotFound, StatusCodes.Status404NotFound).ConfigureAwait(false);
             return;
         }
 
@@ -288,6 +294,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
         }).ConfigureAwait(false);
 
         await NotifyFileReceivedAsync(pending, result.Entry).ConfigureAwait(false);
+        await NotifyAckAsync(pending).ConfigureAwait(false);
     }
 
     private async Task DownloadFileAsync(HttpContext context, string transferId)
@@ -317,7 +324,15 @@ public sealed class RigatoolsServer : IAsyncDisposable
         context.Response.ContentType = "application/octet-stream";
         context.Response.Headers["Content-Disposition"] = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(entry.Name)}";
 
+        context.Response.Headers["Accept-Ranges"] = "bytes";
         var rangeHeader = context.Request.Headers.Range.ToString();
+        if (!string.IsNullOrWhiteSpace(rangeHeader) && !TryParseRange(rangeHeader, entry.Size, out _, out _))
+        {
+            context.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
+            context.Response.Headers.ContentRange = $"bytes */{entry.Size}";
+            return;
+        }
+
         if (TryParseRange(rangeHeader, entry.Size, out var start, out var end))
         {
             var length = end - start + 1;
@@ -352,13 +367,7 @@ public sealed class RigatoolsServer : IAsyncDisposable
 
     private async Task NotifyFileReceivedAsync(PendingUpload pending, FileEntry entry)
     {
-        var peer = _peers.Get(pending.PeerId);
-        if (peer is null)
-        {
-            return;
-        }
-
-        var json = Envelope.Create(MessageTypes.FileReceived, writer =>
+        await NotifyPeerAsync(pending.PeerId, MessageTypes.FileReceived, pending.OfferId, writer =>
         {
             writer.WriteString("transferId", entry.TransferId);
             writer.WriteString("name", entry.Name);
@@ -366,37 +375,30 @@ public sealed class RigatoolsServer : IAsyncDisposable
             writer.WriteString("sha256", entry.Sha256);
             writer.WriteString("savedPath", Path.Combine(Files.ReceiveFolder, entry.Name));
             writer.WriteString("fromPeerId", pending.PeerId.ToString("d"));
-        });
-
-        try
-        {
-            await peer.SendAsync(json, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException)
-        {
-            // The peer left.
-        }
+        }).ConfigureAwait(false);
     }
 
-    private async Task NotifyFileFailedAsync(PendingUpload pending, string reason)
+    private Task NotifyFileFailedAsync(PendingUpload pending, string reason) =>
+        NotifyPeerAsync(pending.PeerId, MessageTypes.FileFailed, pending.OfferId,
+            writer => writer.WriteString("reason", reason));
+
+    private Task NotifyAckAsync(PendingUpload pending) =>
+        NotifyPeerAsync(pending.PeerId, MessageTypes.Ack, pending.OfferId,
+            writer => writer.WriteString("status", "ok"));
+
+    private async Task NotifyPeerAsync(Guid peerId, string type, Guid? replyTo, Action<Utf8JsonWriter> write)
     {
-        var peer = _peers.Get(pending.PeerId);
+        var peer = _peers.Get(peerId);
         if (peer is null)
         {
             return;
         }
 
-        var json = Envelope.Create(MessageTypes.FileFailed, writer =>
-        {
-            writer.WriteString("transferId", pending.TransferId.ToString("d"));
-            writer.WriteString("reason", reason);
-        });
-
         try
         {
-            await peer.SendAsync(json, CancellationToken.None).ConfigureAwait(false);
+            await peer.SendAsync(Envelope.Create(type, write, replyTo), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException)
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException)
         {
             // The peer left.
         }

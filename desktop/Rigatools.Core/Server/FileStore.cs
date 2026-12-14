@@ -20,6 +20,7 @@ public sealed record PendingUpload(
     string? Sha256,
     string Mime,
     Guid PeerId,
+    Guid OfferId,
     DateTimeOffset CreatedAt);
 
 public sealed record SaveResult(FileEntry? Entry, string? Error);
@@ -79,6 +80,7 @@ public sealed class FileStore
         string? sha256,
         string mime,
         Guid peerId,
+        Guid offerId,
         out string? errorCode,
         out string? errorMessage)
     {
@@ -103,6 +105,7 @@ public sealed class FileStore
 
         lock (_gate)
         {
+            PurgeExpiredLocked();
             if (_pending.ContainsKey(transferId))
             {
                 errorCode = ErrorCodes.InvalidField;
@@ -117,6 +120,7 @@ public sealed class FileStore
                 sha256,
                 string.IsNullOrWhiteSpace(mime) ? "application/octet-stream" : mime,
                 peerId,
+                offerId,
                 DateTimeOffset.UtcNow);
         }
 
@@ -128,7 +132,8 @@ public sealed class FileStore
     {
         lock (_gate)
         {
-            if (_pending.TryGetValue(transferId, out var found) && DateTimeOffset.UtcNow - found.CreatedAt <= OfferLifetime)
+            PurgeExpiredLocked();
+            if (_pending.TryGetValue(transferId, out var found))
             {
                 _pending.Remove(transferId);
                 pending = found;
@@ -138,6 +143,27 @@ public sealed class FileStore
             _pending.Remove(transferId);
             pending = null;
             return false;
+        }
+    }
+
+    /// <summary>Reads an offer without consuming it, so the header checks can run first.</summary>
+    public bool TryGetOffer(Guid transferId, out PendingUpload? pending)
+    {
+        lock (_gate)
+        {
+            PurgeExpiredLocked();
+            pending = _pending.GetValueOrDefault(transferId);
+            return pending is not null;
+        }
+    }
+
+    /// <summary>Concurrent offers this peer holds. Protocol section 5.8 allows two.</summary>
+    public int PendingCountForPeer(Guid peerId)
+    {
+        lock (_gate)
+        {
+            PurgeExpiredLocked();
+            return _pending.Values.Count(item => item.PeerId == peerId);
         }
     }
 
@@ -340,6 +366,15 @@ public sealed class FileStore
         }
 
         return name;
+    }
+
+    private void PurgeExpiredLocked()
+    {
+        var cutoff = DateTimeOffset.UtcNow - OfferLifetime;
+        foreach (var expired in _pending.Where(pair => pair.Value.CreatedAt < cutoff).Select(pair => pair.Key).ToArray())
+        {
+            _pending.Remove(expired);
+        }
     }
 
     private static string EnsureFolder(string folder)
